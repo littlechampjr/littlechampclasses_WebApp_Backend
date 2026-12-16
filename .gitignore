@@ -36,3 +36,5 @@ coverage/
 # Optional tooling
 .vercel
 .turbo
+
+.local-db/

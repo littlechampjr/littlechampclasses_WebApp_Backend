@@ -101,6 +101,8 @@ bookDemoRouter.post(
         course: course._id,
         batch: batch._id,
         grade,
+        // This runs before the OTP is checked, so it must never reset a booking that is already paid.
+        status: { $ne: "paid" },
       },
       {
         $set: {

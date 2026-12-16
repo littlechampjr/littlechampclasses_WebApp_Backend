@@ -1,4 +1,4 @@
-import { createHash } from "crypto";
+import { createHash, randomInt } from "crypto";
 import { env } from "../env.js";
 
 export function hashOtpCode(code: string): string {
@@ -6,6 +6,5 @@ export function hashOtpCode(code: string): string {
 }
 
 export function generateNumericOtp(length = 6): string {
-  const n = Math.floor(10 ** (length - 1) + Math.random() * 9 * 10 ** (length - 1));
-  return String(n).padStart(length, "0");
+  return String(randomInt(10 ** (length - 1), 10 ** length));
 }

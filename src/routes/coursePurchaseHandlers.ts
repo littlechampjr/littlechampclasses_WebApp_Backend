@@ -217,6 +217,11 @@ export async function postCreateCoursePurchaseOrder(req: Request, res: Response)
     res.status(400).json({ error: "Invalid batch for this course" });
     return;
   }
+  // Stops a family paying twice, e.g. once on the website and again in the app.
+  if (await Enrollment.exists({ user: req.userId, batch: batch._id, status: "active" })) {
+    res.status(409).json({ error: "You have already joined this program." });
+    return;
+  }
 
   const user = await User.findById(req.userId).lean();
   const userDisc = Math.max(0, user?.coursePurchaseDiscountPaise ?? 0);

@@ -1,8 +1,8 @@
-import type { RequestHandler } from "express";
 import { BookDemoEnrollment } from "../models/BookDemoEnrollment.js";
 import { CoursePurchase } from "../models/CoursePurchase.js";
 import { Enrollment } from "../models/Enrollment.js";
 import { verifyWebhookSignature } from "../services/razorpayService.js";
+import { asyncHandler } from "../util/asyncHandler.js";
 import { linkPaidBookDemoToUserEnrollment } from "../util/linkBookDemoEnrollment.js";
 
 type RazorpayWebhookBody = {
@@ -12,7 +12,7 @@ type RazorpayWebhookBody = {
   };
 };
 
-export const razorpayWebhookHandler: RequestHandler = async (req, res) => {
+export const razorpayWebhookHandler = asyncHandler(async (req, res) => {
   const raw =
     typeof req.body === "string"
       ? req.body
@@ -83,4 +83,4 @@ export const razorpayWebhookHandler: RequestHandler = async (req, res) => {
   }
 
   res.json({ received: true });
-};
+});

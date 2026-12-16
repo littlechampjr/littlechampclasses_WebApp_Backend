@@ -54,9 +54,7 @@ export const env = {
   port: Number(process.env.PORT) || 4100,
   mongoUri: isDeployed
     ? requireEnv("MONGODB_URI", process.env.MONGODB_URI)
-    : (process.env.MONGODB_URI ??
-      "mongodb+srv://codeconnect123:codeconnect123@cluster0.ocxugzh.mongodb.net/littlechampjunior?retryWrites=true&w=majority"),
-      // "mongodb://127.0.0.1:27017/littlechampclasses"),
+    : (process.env.MONGODB_URI ?? "mongodb://127.0.0.1:27017/littlechampclasses"),
   jwtSecret: isDeployed
     ? requireEnv("JWT_SECRET", process.env.JWT_SECRET)
     : (process.env.JWT_SECRET ?? "dev-only-change-me"),

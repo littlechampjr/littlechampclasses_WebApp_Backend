@@ -10,6 +10,7 @@ import { coursesRouter } from "./routes/courses.js";
 import { feedbackRouter } from "./routes/feedback.js";
 import { interestRouter } from "./routes/interest.js";
 import { learnerMeRouter } from "./routes/learnerMe.js";
+import { registerLiveModule } from "./live/index.js";
 import { razorpayWebhookHandler } from "./routes/razorpayWebhook.js";
 import { teachersRouter } from "./routes/teachers.js";
 import { usersRouter } from "./routes/users.js";
@@ -92,6 +93,8 @@ app.get("/", (_req, res) => {
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true, service: "littlechampclasses-backend", db: "mongodb" });
 });
+
+registerLiveModule(app);
 
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,

@@ -15,6 +15,11 @@ const teacherSchema = new Schema(
     /** Lower values appear first on the public carousel. */
     displayOrder: { type: Number, default: 0, index: true },
     isActive: { type: Boolean, default: true, index: true },
+    /**
+     * Mobile the teacher signs in to the live studio with. Left out of query results unless asked for,
+     * because teachers are shown on public pages.
+     */
+    phoneE164: { type: String, trim: true, unique: true, sparse: true, select: false },
   },
   { timestamps: true },
 );

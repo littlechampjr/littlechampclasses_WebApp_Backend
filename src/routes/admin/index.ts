@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { adminLiveRouter } from "../../live/adminRoutes.js";
+import { adminSupportRouter } from "../../support/adminRoutes.js";
 import { adminAssignmentsRouter } from "./assignments.js";
 import { adminAuthRouter } from "./auth.js";
 import { adminCoursesRouter } from "./courses.js";
@@ -10,11 +12,17 @@ import {
   adminScheduleRouter,
   adminSessionsRouter,
 } from "./schedule.js";
+import { adminStudentsRouter } from "./students.js";
 import { adminTeachersRouter } from "./teachers.js";
 import { adminTestsRouter } from "./tests.js";
 import { adminUploadsRouter } from "./uploads.js";
 
 export const adminRouter = Router();
+
+// Before the routers below: some of them are mounted at the root.
+adminRouter.use("/live", adminLiveRouter);
+adminRouter.use("/support", adminSupportRouter);
+adminRouter.use("/students", adminStudentsRouter);
 
 adminRouter.use("/auth", adminAuthRouter);
 adminRouter.use(adminDashboardRouter);

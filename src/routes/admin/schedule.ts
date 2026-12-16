@@ -3,6 +3,10 @@ import mongoose from "mongoose";
 import { z } from "zod";
 import { ADMIN_PERMISSIONS } from "../../constants/adminPermissions.js";
 import { requireAdminAuth, requirePermission } from "../../middleware/adminAuth.js";
+import { handle } from "../../live/http.js";
+import { LiveClass } from "../../live/models.js";
+import { classReport } from "../../live/report.js";
+import { loadSession, phaseOf } from "../../live/service.js";
 import { ClassSession } from "../../models/ClassSession.js";
 import { CourseBatch } from "../../models/CourseBatch.js";
 import { Teacher } from "../../models/Teacher.js";
@@ -188,6 +192,8 @@ adminSessionsRouter.get(
       return;
     }
     const rows = await ClassSession.find({ batch: batchId }).sort({ startsAt: 1, sortOrder: 1 }).lean();
+    const lives = await LiveClass.find({ session: { $in: rows.map((s) => s._id) } }).lean();
+    const liveBy = new Map(lives.map((l) => [String(l.session), l]));
     res.json({
       sessions: rows.map((s) => ({
         id: s._id.toString(),
@@ -202,8 +208,20 @@ adminSessionsRouter.get(
         statusMicrocopy: s.statusMicrocopy ?? "",
         hasAttachments: Boolean(s.hasAttachments),
         sortOrder: s.sortOrder ?? 0,
+        phase: phaseOf(s, liveBy.get(s._id.toString())),
+        /** False for classes held elsewhere, e.g. on Google Meet: they have no report. */
+        heldInStudio: Boolean(liveBy.get(s._id.toString())?.startedAt),
       })),
     });
+  }),
+);
+
+adminBatchRootRouter.get(
+  "/sessions/:sessionId/report",
+  requirePermission(ADMIN_PERMISSIONS.COURSES_READ),
+  handle(async (req, res) => {
+    const { session } = await loadSession(req.params.sessionId);
+    res.json(await classReport(session));
   }),
 );
 

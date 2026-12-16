@@ -6,6 +6,7 @@ import { requireAdminAuth, requirePermission } from "../../middleware/adminAuth.
 import { Teacher } from "../../models/Teacher.js";
 import { writeAdminAudit } from "../../services/auditService.js";
 import { asyncHandler } from "../../util/asyncHandler.js";
+import { normalizeIndianMobile } from "../../util/phone.js";
 
 export const adminTeachersRouter = Router();
 
@@ -36,6 +37,7 @@ adminTeachersRouter.get(
     const [total, rows] = await Promise.all([
       Teacher.countDocuments(filter),
       Teacher.find(filter)
+        .select("+phoneE164")
         .sort({ displayOrder: 1, createdAt: -1 })
         .skip(skip)
         .limit(limit)
@@ -55,6 +57,7 @@ adminTeachersRouter.get(
         highlights: t.highlights ?? [],
         displayOrder: t.displayOrder ?? 0,
         isActive: t.isActive !== false,
+        phone: t.phoneE164?.replace(/^\+91/, "") ?? "",
       })),
     });
   }),
@@ -69,7 +72,24 @@ const teacherBody = z.object({
   highlights: z.array(z.string().max(200)).max(8).optional(),
   displayOrder: z.number().int().optional(),
   isActive: z.boolean().optional(),
+  /** Empty removes studio access. */
+  phone: z
+    .string()
+    .max(20)
+    .refine((v) => !v.trim() || normalizeIndianMobile(v).ok, "Enter a valid 10-digit mobile number.")
+    .optional(),
 });
+
+/** Absent, not empty, when there is no number: the unique index would treat "" as a duplicate. */
+function storedPhone(phone: string | undefined): string | undefined {
+  const parsed = normalizeIndianMobile(phone ?? "");
+  return parsed.ok ? parsed.e164 : undefined;
+}
+
+function isDuplicateKey(e: unknown): boolean {
+  return typeof e === "object" && e !== null && (e as { code?: unknown }).code === 11000;
+}
+const PHONE_TAKEN = "Another teacher already has this mobile number";
 
 adminTeachersRouter.post(
   "/",
@@ -80,7 +100,15 @@ adminTeachersRouter.post(
       res.status(400).json({ error: parsed.error.flatten().fieldErrors });
       return;
     }
-    const doc = await Teacher.create(parsed.data);
+    const { phone, ...fields } = parsed.data;
+    const doc = await Teacher.create({ ...fields, phoneE164: storedPhone(phone) }).catch((e: unknown) => {
+      if (isDuplicateKey(e)) return null;
+      throw e;
+    });
+    if (!doc) {
+      res.status(409).json({ error: PHONE_TAKEN });
+      return;
+    }
     await writeAdminAudit({
       actorAdminId: req.admin!.id,
       action: "teacher.create",
@@ -106,7 +134,20 @@ adminTeachersRouter.patch(
       res.status(400).json({ error: parsed.error.flatten().fieldErrors });
       return;
     }
-    const updated = await Teacher.findByIdAndUpdate(teacherId, { $set: parsed.data }, { new: true }).lean();
+    const { phone, ...fields } = parsed.data;
+    const phoneE164 = storedPhone(phone);
+    const change = {
+      $set: { ...fields, ...(phoneE164 ? { phoneE164 } : {}) },
+      ...(phone !== undefined && !phoneE164 ? { $unset: { phoneE164: 1 } } : {}),
+    };
+    let updated;
+    try {
+      updated = await Teacher.findByIdAndUpdate(teacherId, change, { new: true }).lean();
+    } catch (e) {
+      if (!isDuplicateKey(e)) throw e;
+      res.status(409).json({ error: PHONE_TAKEN });
+      return;
+    }
     if (!updated) {
       res.status(404).json({ error: "Teacher not found" });
       return;

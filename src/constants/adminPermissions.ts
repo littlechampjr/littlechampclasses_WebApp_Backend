@@ -16,6 +16,10 @@ export const ADMIN_PERMISSIONS = {
   AUDIT_READ: "audit:read",
   FEEDBACK_READ: "feedback:read",
   FEEDBACK_WRITE: "feedback:write",
+  STUDENTS_READ: "students:read",
+  STUDENTS_WRITE: "students:write",
+  SUPPORT_READ: "support:read",
+  SUPPORT_WRITE: "support:write",
 } as const;
 
 export type AdminPermissionKey = (typeof ADMIN_PERMISSIONS)[keyof typeof ADMIN_PERMISSIONS];

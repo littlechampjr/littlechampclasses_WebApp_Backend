@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAuth } from "../middleware/auth.js";
 import { User } from "../models/User.js";
 import { rateLimit } from "../compat/vendorMiddleware.js";
+import { deleteLearner } from "../services/deleteLearner.js";
 import { asyncHandler } from "../util/asyncHandler.js";
 import { publicUserResponse } from "./auth.js";
 
@@ -32,6 +33,17 @@ usersRouter.get(
       return;
     }
     res.json({ user: publicUserResponse(user) });
+  }),
+);
+
+/** Permanently removes the learner. Asked for in the app; Google Play requires it. */
+usersRouter.delete(
+  "/me",
+  profileWriteLimiter,
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    await deleteLearner(req.userId!);
+    res.json({ ok: true });
   }),
 );
 
