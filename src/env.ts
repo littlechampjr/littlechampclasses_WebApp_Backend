@@ -104,6 +104,14 @@ export const env = {
   s3UploadBucket: process.env.S3_UPLOAD_BUCKET?.trim() ?? "",
   /** Public base URL for objects after upload, e.g. https://cdn.example.com or https://bucket.s3.region.amazonaws.com */
   s3PublicBaseUrl: process.env.S3_PUBLIC_BASE_URL?.replace(/\/$/, "").trim() ?? "",
+  /**
+   * App-store reviewers cannot receive our SMS. REVIEW_LOGIN="9876543210:482915" gives that one number a fixed
+   * login code and sends no SMS to it. Off when unset; every other number always gets a random code by SMS.
+   */
+  reviewLogin: (() => {
+    const m = /^(\d{10}):(\d{6})$/.exec(process.env.REVIEW_LOGIN?.trim() ?? "");
+    return m ? { phoneE164: `+91${m[1]}`, code: m[2]! } : null;
+  })(),
 };
 
 {

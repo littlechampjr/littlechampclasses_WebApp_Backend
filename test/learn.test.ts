@@ -47,6 +47,7 @@ before(async () => {
     OTP_PEPPER: "pepper",
     SMS_PROVIDER: "mock",
     SCHEDULE_TZ: "Asia/Kolkata",
+    REVIEW_LOGIN: "9199999999:482915",
   });
   const app = (await import("../src/index.js")).default;
   server = app.listen(0);
@@ -248,4 +249,13 @@ test("the recordings library lists past classes with a video or notes, for the c
   assert.equal((await call("GET", "/api/learn/recordings?subject=Science", asha.token)).body.classes.length, 0);
   assert.equal((await call("GET", `/api/learn/recordings?batchId=${otherBatchId}`, asha.token)).status, 404);
   assert.equal((await call("GET", "/api/learn/recordings", outsider.token)).body.classes.length, 0);
+});
+
+test("only the store reviewer's number logs in with the fixed review code", async () => {
+  assert.equal((await call("POST", "/api/auth/send-otp", undefined, { phone: "9199999999" })).status, 200);
+  const ok = await call("POST", "/api/auth/verify-otp", undefined, { phone: "9199999999", code: "482915" });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.ok(ok.body.token);
+  assert.equal((await call("POST", "/api/auth/send-otp", undefined, { phone: "9100000009" })).status, 200);
+  assert.notEqual((await call("POST", "/api/auth/verify-otp", undefined, { phone: "9100000009", code: "482915" })).status, 200);
 });

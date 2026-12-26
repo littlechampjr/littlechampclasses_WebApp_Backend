@@ -17,7 +17,8 @@ export async function createOtpChallenge(params: {
     { $set: { consumedAt: new Date() } },
   );
 
-  const code = generateNumericOtp(6);
+  const review = params.purpose === "login" && env.reviewLogin?.phoneE164 === params.phoneE164 ? env.reviewLogin : null;
+  const code = review ? review.code : generateNumericOtp(6);
   const expiresAt = new Date(Date.now() + env.otpTtlMs);
   await OtpChallenge.create({
     phoneE164: params.phoneE164,
@@ -28,6 +29,7 @@ export async function createOtpChallenge(params: {
     meta: params.meta ?? {},
     consumedAt: null,
   });
+  if (review) return; // the reviewer types the code from the store listing's login instructions
   await params.sms.send({
     toE164: params.phoneE164,
     body: params.messageBody(code),
