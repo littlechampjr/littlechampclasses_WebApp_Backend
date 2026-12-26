@@ -44,6 +44,13 @@ const testSchema = new Schema(
     isActive: { type: Boolean, default: true, index: true },
     /** Highlight in “Recommended” tab. */
     recommended: { type: Boolean, default: false, index: true },
+    /** "daily" tests are the Fun Zone Daily Challenge and stay out of the Tests list. */
+    kind: { type: String, enum: ["test", "daily"], default: "test", index: true },
+    subject: { type: String, default: "", trim: true, maxlength: 80 },
+    /** Classes this test is meant for; empty means every class. */
+    grades: { type: [Number], default: [] },
+    /** Calendar day (YYYY-MM-DD, schedule time zone) a daily challenge goes live. */
+    dailyOn: { type: String, default: null, match: /^\d{4}-\d{2}-\d{2}$/ },
     startAt: { type: Date, default: null },
     durationMins: { type: Number, required: true, min: 1, max: 600 },
     /** Sum of per-question max marks; denormalized for list cards. */

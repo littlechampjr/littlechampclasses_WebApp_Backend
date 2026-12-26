@@ -279,6 +279,7 @@ teachRouter.post(
       if (speak) throw new HttpError(409, "This student is not connected right now");
     }
     hand.status = speak ? "speaking" : "lowered";
+    if (speak) hand.stageCount = (hand.stageCount ?? 0) + 1;
     await hand.save();
     await broadcast(id, { type: "hand", userId, name: hand.name, status: hand.status });
     res.json({ status: hand.status });

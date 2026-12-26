@@ -1,6 +1,8 @@
 import { Router } from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
+import { env } from "../../env.js";
+import { zonedDayStartUtc } from "../../util/scheduleTime.js";
 import { ADMIN_PERMISSIONS } from "../../constants/adminPermissions.js";
 import { requireAdminAuth, requirePermission } from "../../middleware/adminAuth.js";
 import { Test } from "../../models/Test.js";
@@ -15,6 +17,7 @@ const listQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   search: z.string().max(200).optional(),
+  kind: z.enum(["test", "daily"]).optional(),
 });
 
 adminTestsRouter.get(
@@ -26,8 +29,10 @@ adminTestsRouter.get(
       res.status(400).json({ error: parsed.error.flatten().fieldErrors });
       return;
     }
-    const { page, limit, search } = parsed.data;
+    const { page, limit, search, kind } = parsed.data;
     const filter: Record<string, unknown> = {};
+    if (kind === "daily") filter.kind = "daily";
+    if (kind === "test") filter.kind = { $ne: "daily" };
     if (search?.trim()) {
       const rx = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
       filter.$or = [{ title: rx }, { slug: rx }];
@@ -47,6 +52,10 @@ adminTestsRouter.get(
         title: t.title,
         isActive: t.isActive !== false,
         recommended: Boolean(t.recommended),
+        kind: t.kind ?? "test",
+        subject: t.subject ?? "",
+        grades: t.grades ?? [],
+        dailyOn: t.dailyOn ?? null,
         durationMins: t.durationMins,
         totalMarks: t.totalMarks,
         courseIds: (t.courseIds ?? []).map(String),
@@ -79,12 +88,28 @@ const sectionZ = z.object({
   order: z.number().optional(),
 });
 
+/** A daily challenge opens at the start of its day, which the existing start-time checks enforce. */
+function kindFields(b: { kind: "test" | "daily"; subject: string; grades: number[]; dailyOn?: string | null; startAt?: string | null }) {
+  const daily = b.kind === "daily" && b.dailyOn ? b.dailyOn : null;
+  return {
+    kind: b.kind,
+    subject: b.subject,
+    grades: b.grades,
+    dailyOn: daily,
+    startAt: daily ? zonedDayStartUtc(daily, env.scheduleTz) : b.startAt ? new Date(b.startAt) : null,
+  };
+}
+
 const testUpsertBody = z.object({
   slug: z.string().min(1).max(160),
   title: z.string().min(1).max(200),
   courseIds: z.array(z.string()).optional().default([]),
   isActive: z.boolean().optional(),
   recommended: z.boolean().optional(),
+  kind: z.enum(["test", "daily"]).optional().default("test"),
+  subject: z.string().trim().max(80).optional().default(""),
+  grades: z.array(z.number().int().min(1).max(12)).max(12).optional().default([]),
+  dailyOn: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.null()]).optional(),
   startAt: z.union([z.string(), z.null()]).optional(),
   durationMins: z.number().min(1).max(600),
   totalMarks: z.number().min(1),
@@ -113,7 +138,7 @@ adminTestsRouter.post(
         courseIds,
         isActive: b.isActive !== false,
         recommended: Boolean(b.recommended),
-        startAt: b.startAt ? new Date(b.startAt) : null,
+        ...kindFields(b),
         durationMins: b.durationMins,
         totalMarks: b.totalMarks,
         attemptsCount: b.attemptsCount ?? 0,
@@ -200,7 +225,7 @@ adminTestsRouter.put(
             courseIds,
             isActive: b.isActive !== false,
             recommended: Boolean(b.recommended),
-            startAt: b.startAt ? new Date(b.startAt) : null,
+            ...kindFields(b),
             durationMins: b.durationMins,
             totalMarks: b.totalMarks,
             attemptsCount: b.attemptsCount ?? 0,

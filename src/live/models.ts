@@ -45,6 +45,8 @@ const handSchema = new Schema(
     name: { type: String, required: true },
     status: { type: String, enum: ["raised", "speaking", "lowered"], required: true },
     raisedAt: { type: Date, required: true },
+    /** Times the teacher brought this child on stage in this class (report card). */
+    stageCount: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true },
 );

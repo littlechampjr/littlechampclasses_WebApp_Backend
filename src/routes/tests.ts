@@ -83,6 +83,8 @@ testsRouter.get(
       courseIdRaw && isOid(courseIdRaw) ? { courseIds: new Types.ObjectId(courseIdRaw) } : null;
     const rows = await Test.find({
       isActive: true,
+      // Daily challenges live in the Fun Zone.
+      kind: { $ne: "daily" },
       $or: [{ startAt: null }, { startAt: { $lte: now } }],
       ...(courseFilter ?? {}),
     })

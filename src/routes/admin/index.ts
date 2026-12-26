@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { adminLearnRouter } from "../../learn/adminRoutes.js";
 import { adminLiveRouter } from "../../live/adminRoutes.js";
 import { adminSupportRouter } from "../../support/adminRoutes.js";
 import { adminAssignmentsRouter } from "./assignments.js";
@@ -21,6 +22,7 @@ export const adminRouter = Router();
 
 // Before the routers below: some of them are mounted at the root.
 adminRouter.use("/live", adminLiveRouter);
+adminRouter.use("/learn", adminLearnRouter);
 adminRouter.use("/support", adminSupportRouter);
 adminRouter.use("/students", adminStudentsRouter);
 
