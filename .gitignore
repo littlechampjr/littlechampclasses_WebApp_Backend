@@ -41,3 +41,5 @@ coverage/
 
 # AWS server details and keys (written by deploy/aws/provision.sh)
 deploy/aws/server.env
+# AWS access key for deploying (never commit)
+deploy/aws/aws-key
