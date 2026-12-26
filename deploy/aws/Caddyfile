@@ -1,0 +1,19 @@
+{
+	# Certificates come from Let's Encrypt automatically.
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+__API_HOST__ {
+	encode gzip zstd
+	reverse_proxy 127.0.0.1:4000
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+}
+
+__LIVE_HOST__ {
+	reverse_proxy 127.0.0.1:7880
+}

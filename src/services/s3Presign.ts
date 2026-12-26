@@ -3,15 +3,17 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "crypto";
 import { env } from "../env.js";
 
+/**
+ * With access keys in the environment they are used; without them the SDK's default chain applies,
+ * which on EC2 is the instance role, so no long-lived key has to sit on the server.
+ */
 function client(): S3Client | null {
-  if (!env.awsRegion || !env.awsAccessKeyId || !env.awsSecretAccessKey) return null;
-  return new S3Client({
-    region: env.awsRegion,
-    credentials: {
-      accessKeyId: env.awsAccessKeyId,
-      secretAccessKey: env.awsSecretAccessKey,
-    },
-  });
+  if (!env.awsRegion) return null;
+  const keys =
+    env.awsAccessKeyId && env.awsSecretAccessKey
+      ? { credentials: { accessKeyId: env.awsAccessKeyId, secretAccessKey: env.awsSecretAccessKey } }
+      : {};
+  return new S3Client({ region: env.awsRegion, ...keys });
 }
 
 export type PresignPutResult =
@@ -36,7 +38,7 @@ export async function presignPutUpload(params: {
   }
   const c = client();
   if (!c) {
-    return { ok: false, error: "S3 client not configured (missing AWS credentials)." };
+    return { ok: false, error: "S3 client not configured (set AWS_REGION)." };
   }
 
   const safeSuffix = params.keySuffix.replace(/^\/+/, "").replace(/\.\./g, "");

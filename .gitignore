@@ -38,3 +38,6 @@ coverage/
 .turbo
 
 .local-db/
+
+# AWS server details and keys (written by deploy/aws/provision.sh)
+deploy/aws/server.env
