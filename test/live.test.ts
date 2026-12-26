@@ -88,6 +88,10 @@ before(async () => {
   const course = await Course.create({ title: "Maths", slug: "maths", description: "d", detailDescription: "d", track: "maths", bookDemoEnabled: true, pricePaise: 900 });
   const batch = await CourseBatch.create({ course: course._id, code: "A", startsAt: new Date(Date.now() - 864e5), endsAt: new Date(Date.now() + 864e6) });
   batchId = batch._id.toString();
+  // Teachers schedule classes only for courses they are on the faculty of.
+  const { CourseTeacher } = await import("../src/models/CourseTeacher.js");
+  const priya = await Teacher.findOne({ name: "Priya Ma'am" }).lean();
+  await CourseTeacher.create({ course: course._id, teacher: priya!._id, subjectLabel: "Maths" });
   for (const s of [asha, ravi]) {
     await Enrollment.create({ user: s.id, batch: batch._id, source: "admin", purchasedAt: new Date() });
   }

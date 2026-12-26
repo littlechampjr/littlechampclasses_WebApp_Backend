@@ -10,6 +10,10 @@ const courseAssignmentSchema = new Schema(
     dueAt: { type: Date, required: true, index: true },
     attachmentUrl: { type: String, default: "", trim: true },
     isActive: { type: Boolean, default: true, index: true },
+    /** The class this homework follows up on, when a teacher set it from a class. */
+    session: { type: Schema.Types.ObjectId, ref: "ClassSession", default: null, index: true },
+    /** Teacher who set it in the teacher panel; null when the admin set it. */
+    teacher: { type: Schema.Types.ObjectId, ref: "Teacher", default: null, index: true },
     sortOrder: { type: Number, default: 0 },
   },
   { timestamps: true },

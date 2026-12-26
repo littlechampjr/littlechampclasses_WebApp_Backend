@@ -42,6 +42,8 @@ const testSchema = new Schema(
     slug: { type: String, required: true, unique: true, index: true, trim: true, maxlength: 160 },
     title: { type: String, required: true, trim: true, maxlength: 200 },
     isActive: { type: Boolean, default: true, index: true },
+    /** Teacher who made it in the teacher panel; null for tests made by the admin. */
+    createdByTeacher: { type: Schema.Types.ObjectId, ref: "Teacher", default: null, index: true },
     /** Highlight in “Recommended” tab. */
     recommended: { type: Boolean, default: false, index: true },
     /** "daily" tests are the Fun Zone Daily Challenge and stay out of the Tests list. */

@@ -1,12 +1,17 @@
 import { addDays } from "date-fns";
 import { Router, type Request } from "express";
+import { teachHomeworkRouter } from "../teach/homework.js";
+import { teachPanelRouter } from "../teach/routes.js";
+import { canHost, requireTeacher, scopeOf } from "../teach/scope.js";
+import { teachTestsRouter } from "../teach/tests.js";
+import { teachUploadsRouter } from "../teach/uploads.js";
 import { z } from "zod";
 import { requireAuth } from "../middleware/auth.js";
 import { ClassSession } from "../models/ClassSession.js";
 import { CourseBatch } from "../models/CourseBatch.js";
 import { changeSettings, deleteMessage, endClass, removeStudent, saveMaterials } from "./actions.js";
 import { livekitClientUrl, mintToken, roomName, rooms, setStudentCanSpeak } from "./config.js";
-import { currentUser, findTeacher, handle, perUserLimit } from "./http.js";
+import { handle, perUserLimit } from "./http.js";
 import { LiveAttendance, LiveClass, LiveHand, LivePoll, LivePollAnswer } from "./models.js";
 import { classReport } from "./report.js";
 import {
@@ -27,27 +32,21 @@ import {
 export const teachRouter = Router();
 teachRouter.use(requireAuth, perUserLimit(400, 60_000));
 
-export async function requireTeacher(req: Request) {
-  const user = await currentUser(req);
-  const teacher = await findTeacher(user.phoneE164);
-  if (!teacher) throw new HttpError(403, "This account does not have teacher access");
-  return { userId: req.userId!, teacherId: String(teacher._id), name: teacher.name, imageUrl: teacher.imageUrl ?? "" };
-}
+export { canHost, requireTeacher };
 
-/** The teacher assigned in the timetable hosts. An unassigned class belongs to whoever starts it. */
-function canHost(
-  me: { userId: string; teacherId: string },
-  session: { teacher?: unknown },
-  live: { teacher?: unknown } | null | undefined,
-): boolean {
-  if (session.teacher) return String(session.teacher) === me.teacherId;
-  return !live?.teacher || String(live.teacher) === me.userId;
-}
+// The teacher panel: dashboard, courses, students, homework, tests and uploads. Same sign-in and limit.
+teachRouter.use(teachPanelRouter);
+teachRouter.use("/homework", teachHomeworkRouter);
+teachRouter.use("/tests", teachTestsRouter);
+teachRouter.use("/uploads", teachUploadsRouter);
 
-async function loadForHost(req: Request) {
+export async function loadForHost(req: Request) {
   const me = await requireTeacher(req);
   const loaded = await loadSession(req.params.id);
   if (!canHost(me, loaded.session, loaded.live)) throw new HttpError(403, "This class is assigned to another teacher");
+  if (!loaded.session.teacher && !(await scopeOf(me)).hasBatch(loaded.session.batch)) {
+    throw new HttpError(403, "This class belongs to a course you do not teach");
+  }
   return { me, ...loaded, id: loaded.session._id.toString(), phase: phaseOf(loaded.session, loaded.live) };
 }
 
@@ -61,15 +60,15 @@ teachRouter.get(
   "/me",
   handle(async (req, res) => {
     const me = await requireTeacher(req);
-    res.json({ name: me.name });
+    res.json({ name: me.name, imageUrl: me.imageUrl });
   }),
 );
 
 teachRouter.get(
   "/batches",
   handle(async (req, res) => {
-    await requireTeacher(req);
-    const rows = await CourseBatch.find({ isActive: true, endsAt: { $gte: new Date() } })
+    const scope = await scopeOf(await requireTeacher(req));
+    const rows = await CourseBatch.find({ _id: { $in: scope.batchIds }, isActive: true, endsAt: { $gte: new Date() } })
       .populate<{ course: { title: string; marketingTitle?: string } | null }>("course", "title marketingTitle")
       .sort({ startsAt: 1 })
       .lean();
@@ -86,6 +85,7 @@ teachRouter.get(
   "/sessions",
   handle(async (req, res) => {
     const me = await requireTeacher(req);
+    const scope = await scopeOf(me);
     const now = new Date();
     const sessions = await ClassSession.find({ startsAt: { $gte: addDays(now, -7), $lt: addDays(now, 21) } })
       .sort({ startsAt: 1 })
@@ -95,7 +95,7 @@ teachRouter.get(
     const liveBy = new Map(lives.map((l) => [String(l.session), l]));
     res.json({
       sessions: sessions
-        .filter((s) => canHost(me, s, liveBy.get(s._id.toString())))
+        .filter((s) => canHost(me, s, liveBy.get(s._id.toString())) && (s.teacher || scope.hasBatch(s.batch)))
         .map((s) => {
           const live = liveBy.get(s._id.toString());
           return {
@@ -131,6 +131,7 @@ teachRouter.post(
     if (!parsed.success) throw new HttpError(400, "Fill in batch, title, subject, time and duration (10–240 min)");
     const batch = await CourseBatch.exists({ _id: parsed.data.batchId, isActive: true });
     if (!batch) throw new HttpError(404, "Batch not found");
+    if (!(await scopeOf(me)).hasBatch(parsed.data.batchId)) throw new HttpError(403, "You can only schedule classes for your own courses");
     const session = await ClassSession.create({
       batch: parsed.data.batchId,
       title: parsed.data.title,

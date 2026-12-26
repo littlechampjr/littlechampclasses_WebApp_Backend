@@ -508,6 +508,7 @@ learnerMeRouter.get(
       description: h.description ?? "",
       dueAt: h.dueAt.toISOString(),
       attachmentUrl: h.attachmentUrl ?? "",
+      sessionId: h.session ? String(h.session) : null,
     }));
 
     const startsAt = new Date(batch.startsAt);
