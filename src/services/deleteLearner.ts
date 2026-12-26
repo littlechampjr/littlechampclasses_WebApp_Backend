@@ -1,3 +1,4 @@
+import { LearningDay } from "../learn/models.js";
 import { LiveAttendance, LiveHand, LiveMessage, LivePollAnswer } from "../live/models.js";
 import { BookDemoEnrollment } from "../models/BookDemoEnrollment.js";
 import { Enrollment } from "../models/Enrollment.js";
@@ -25,6 +26,7 @@ export async function deleteLearner(userId: string): Promise<void> {
     Doubt.deleteMany(mine),
     ParentMeeting.updateMany(mine, { $set: { user: null } }),
     Feedback.deleteMany(mine),
+    LearningDay.deleteMany(mine),
     OtpChallenge.deleteMany({ phoneE164: user.phoneE164 }),
     BookDemoEnrollment.deleteMany({ phoneE164: user.phoneE164, status: { $ne: "paid" } }),
   ]);

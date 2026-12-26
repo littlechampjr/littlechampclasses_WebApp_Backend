@@ -51,6 +51,8 @@ app.use(
   cors({
     origin: corsOrigins,
     credentials: true,
+    // The website corrects countdowns for a wrong device clock, as the app does.
+    exposedHeaders: ["Date"],
   }),
 );
 

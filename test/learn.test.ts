@@ -259,3 +259,10 @@ test("only the store reviewer's number logs in with the fixed review code", asyn
   assert.equal((await call("POST", "/api/auth/send-otp", undefined, { phone: "9100000009" })).status, 200);
   assert.notEqual((await call("POST", "/api/auth/verify-otp", undefined, { phone: "9100000009", code: "482915" })).status, 200);
 });
+
+test("deleting an account also deletes its learning time", async () => {
+  const { LearningDay } = await import("../src/learn/models.js");
+  assert.ok((await LearningDay.countDocuments({ user: asha.oid })) > 0);
+  assert.equal((await call("DELETE", "/api/users/me", asha.token)).status, 200);
+  assert.equal(await LearningDay.countDocuments({ user: asha.oid }), 0);
+});
