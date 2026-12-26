@@ -23,7 +23,7 @@ curl -sSL https://get.livekit.io | bash
 id lcj >/dev/null 2>&1 || useradd --system --create-home --home-dir /srv/lcj --shell /usr/sbin/nologin lcj
 mkdir -p /srv/lcj/api /etc/lcj
 chown -R lcj:lcj /srv/lcj
-chmod 750 /etc/lcj
+chown root:lcj /etc/lcj && chmod 750 /etc/lcj
 
 cat > /etc/systemd/system/lcj-api.service <<'UNIT'
 [Unit]

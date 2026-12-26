@@ -38,10 +38,7 @@ echo "→ Installing and restarting"
 $SSH 'set -e
   sudo rsync -a --delete --exclude node_modules /tmp/lcj-api/ /srv/lcj/api/
   sudo chown -R lcj:lcj /srv/lcj/api
-  cd /srv/lcj/api
-  sudo -u lcj npm ci --no-audit --no-fund >/dev/null
-  sudo -u lcj npm run build >/dev/null
-  sudo -u lcj npm prune --omit=dev >/dev/null
+  sudo -u lcj -H bash -ec "cd /srv/lcj/api && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null && npm prune --omit=dev >/dev/null"
   sudo systemctl restart livekit lcj-api
   sudo systemctl reload caddy || sudo systemctl restart caddy
   sleep 3
