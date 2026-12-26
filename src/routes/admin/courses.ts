@@ -750,4 +750,71 @@ byCourse.get(
   }),
 );
 
+/**
+ * Recordings and files from this course's classes that have taken place, newest first.
+ * `has=recording|files|any` narrows it to classes with something to share.
+ */
+byCourse.get(
+  "/materials",
+  requirePermission(ADMIN_PERMISSIONS.COURSES_READ),
+  handle(async (req, res) => {
+    const id = courseIdParam.safeParse(req.params);
+    if (!id.success) {
+      res.status(400).json({ error: "Invalid course id" });
+      return;
+    }
+    const p = parsePage(req.query, { batchId: z.string().optional(), has: z.enum(["recording", "files", "any"]).optional() });
+    const batchFilter: Record<string, unknown> = { course: id.data.courseId };
+    if (p.batchId) {
+      if (!mongoose.isValidObjectId(p.batchId)) {
+        res.status(400).json({ error: "Invalid batch id" });
+        return;
+      }
+      batchFilter._id = p.batchId;
+    }
+    const batchIds = await CourseBatch.find(batchFilter).distinct("_id");
+    const filter: Record<string, unknown> = { batch: { $in: batchIds }, startsAt: { $lt: new Date() } };
+    const rx = containsRx(p.q);
+    if (rx) filter.$or = [{ title: rx }, { subject: rx }, { teacherName: rx }];
+    if (p.has) {
+      const liveFilter: Record<string, unknown> = { session: { $in: await ClassSession.find(filter).distinct("_id") } };
+      const withRecording = { recordingUrl: { $nin: ["", null] } };
+      const withFiles = { "attachments.0": { $exists: true } };
+      Object.assign(liveFilter, p.has === "recording" ? withRecording : p.has === "files" ? withFiles : { $or: [withRecording, withFiles] });
+      filter._id = { $in: await LiveClass.find(liveFilter).distinct("session") };
+    }
+    const [rows, total] = await Promise.all([
+      ClassSession.find(filter)
+        .populate<{ batch: BatchInfo }>(withBatchCourse)
+        .sort({ startsAt: -1 })
+        .skip(skipOf(p))
+        .limit(p.limit)
+        .lean(),
+      ClassSession.countDocuments(filter),
+    ]);
+    const lives = await LiveClass.find({ session: { $in: rows.map((s) => s._id) } }).lean();
+    const liveBy = new Map(lives.map((l) => [String(l.session), l]));
+    res.json(
+      paged(
+        rows.map((s) => {
+          const live = liveBy.get(s._id.toString());
+          return {
+            id: s._id.toString(),
+            title: s.title,
+            subject: s.subject,
+            teacherName: s.teacherName ?? "",
+            startsAt: s.startsAt.toISOString(),
+            batch: batchLabel(s.batch),
+            heldInStudio: Boolean(live?.startedAt),
+            recordingUrl: live?.recordingUrl ?? "",
+            attachments: (live?.attachments ?? []).map((a) => ({ title: a.title ?? "", url: a.url ?? "" })),
+          };
+        }),
+        total,
+        p,
+      ),
+    );
+  }),
+);
+
 adminCoursesRouter.use("/:courseId", byCourse);

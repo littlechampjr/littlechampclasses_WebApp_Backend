@@ -176,3 +176,20 @@ test("families are only offered batches that are not over yet", async () => {
   const batches = await call("GET", `/api/admin/courses/${courseId}/batches`, adminToken);
   assert.equal(batches.body.total, 2);
 });
+
+test("course materials list held classes, and can be narrowed to those with a recording", async () => {
+  const { ClassSession } = await import("../src/models/ClassSession.js");
+  const { LiveClass } = await import("../src/live/models.js");
+  const held = await ClassSession.create({
+    batch: batchId, title: "Held", subject: "English", startsAt: new Date(Date.now() - 2 * 864e5), durationMinutes: 45,
+  });
+  await ClassSession.create({ batch: batchId, title: "Not recorded", subject: "English", startsAt: new Date(Date.now() - 864e5), durationMinutes: 45 });
+  await LiveClass.create({ session: held._id, status: "ended", startedAt: held.startsAt, endedAt: new Date(), recordingUrl: "https://example.com/r.mp4" });
+  const all = await call("GET", `/api/admin/courses/${courseId}/materials`, adminToken);
+  assert.equal(all.status, 200, JSON.stringify(all.body));
+  assert.equal(all.body.total, 2);
+  const rec = await call("GET", `/api/admin/courses/${courseId}/materials?has=recording`, adminToken);
+  assert.deepEqual(rec.body.items.map((m: Json) => [m.title, m.recordingUrl, m.heldInStudio]), [["Held", "https://example.com/r.mp4", true]]);
+  const bad = await call("GET", `/api/admin/courses/${courseId}/materials?has=nope`, adminToken);
+  assert.equal(bad.status, 400);
+});

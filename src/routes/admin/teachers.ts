@@ -34,7 +34,7 @@ adminTeachersRouter.get(
     }
     if (p.active !== undefined) filter.isActive = p.active ? { $ne: false } : false;
     if (p.subject) filter.subjectExpertise = new RegExp(`^${escapeRegex(p.subject)}$`, "i");
-    if (p.hasPhone !== undefined) filter.phoneE164 = p.hasPhone ? { $exists: true, $ne: "" } : { $exists: false };
+    if (p.hasPhone !== undefined) filter.phoneE164 = p.hasPhone ? { $exists: true, $nin: ["", null] } : { $in: ["", null] };
     if (p.courseId) filter._id = { $in: await CourseTeacher.distinct("teacher", { course: p.courseId }) };
     const [total, rows] = await Promise.all([
       Teacher.countDocuments(filter),

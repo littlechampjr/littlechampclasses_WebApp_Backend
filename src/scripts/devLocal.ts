@@ -5,6 +5,9 @@
  * Data stays in `.local-db` between runs. Login codes are sent by SMS using the SMS_* values in `.env`,
  * so use your own number. Without them, or with `SMS_PROVIDER=mock`, the code is printed here instead.
  * Admin panel: admin@local.test / localadmin. Add a teacher's number there to open the studio.
+ *
+ * To run a second copy beside the first: LOCAL_DB_PORT=27019 LOCAL_DB_PATH=.local-db-2 PORT=4200
+ * LOCAL_ADMIN_URL=http://localhost:3101 npm run dev:local
  */
 import { execFile } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -12,15 +15,15 @@ import { promisify } from "node:util";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 
-const dbPath = ".local-db";
+const dbPath = process.env.LOCAL_DB_PATH || ".local-db";
 mkdirSync(dbPath, { recursive: true });
 const mongo = await MongoMemoryServer.create({
-  instance: { port: 27018, dbName: "littlechamp_dev", dbPath, storageEngine: "wiredTiger" },
+  instance: { port: Number(process.env.LOCAL_DB_PORT) || 27018, dbName: "littlechamp_dev", dbPath, storageEngine: "wiredTiger" },
 });
 process.env.MONGODB_URI = mongo.getUri("littlechamp_dev");
 // A .env copied from the server must not decide which browsers may call the local API.
-process.env.FRONTEND_URL = "http://localhost:3000";
-process.env.ADMIN_FRONTEND_URL = "http://localhost:3001";
+process.env.FRONTEND_URL = process.env.LOCAL_WEB_URL || "http://localhost:3000";
+process.env.ADMIN_FRONTEND_URL = process.env.LOCAL_ADMIN_URL || "http://localhost:3001";
 process.env.LIVEKIT_URL ||= "ws://localhost:7880";
 process.env.LIVEKIT_API_KEY ||= "devkey";
 process.env.LIVEKIT_API_SECRET ||= "secret";

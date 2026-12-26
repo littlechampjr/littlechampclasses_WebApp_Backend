@@ -47,7 +47,7 @@ adminTestsRouter.get(
     const rx = containsRx(p.q);
     if (rx) filter.$or = [{ title: rx }, { slug: rx }, { subject: rx }];
     const sort: Record<string, 1 | -1> =
-      p.kind === "daily" ? (p.when === "past" ? { dailyOn: -1, _id: 1 } : { dailyOn: 1, _id: 1 }) : { updatedAt: -1 };
+      p.kind === "daily" ? (p.when === "upcoming" ? { dailyOn: 1, _id: 1 } : { dailyOn: -1, _id: 1 }) : { updatedAt: -1 };
     const [total, rows] = await Promise.all([
       Test.countDocuments(filter),
       Test.find(filter).select("-questions.explanation").sort(sort).skip(skipOf(p)).limit(p.limit).lean(),
