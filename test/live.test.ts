@@ -267,7 +267,7 @@ test("studio access follows the teacher's mobile number in the admin panel", asy
     assert.equal((await call("POST", "/api/admin/teachers", adminToken, { name, phone: "" })).status, 201);
   }
   const list = await call("GET", "/api/admin/teachers?search=New%20Sir", adminToken);
-  assert.equal(list.body.teachers[0].phone, "9000000021");
+  assert.equal(list.body.items[0].phone, "9000000021");
   assert.ok(!JSON.stringify((await call("GET", "/api/teachers")).body).includes("9000000021"), "numbers must stay private");
 
   const path = `/api/admin/teachers/${added.body.id}`;
@@ -289,7 +289,7 @@ test("the timetable decides who hosts, and admins see the result", async () => {
   const mine = await call("GET", "/api/teach/sessions", teacher.token);
   assert.ok(!mine.body.sessions.some((s: Json) => s.id === body.id));
   assert.equal((await call("POST", `/api/teach/sessions/${body.id}/start`, otherTeacher.token)).status, 200);
-  const rows = (await call("GET", sessionsPath, adminToken)).body.sessions;
+  const rows = (await call("GET", `${sessionsPath}?limit=100`, adminToken)).body.items;
   assert.equal(rows.find((s: Json) => s.id === body.id).phase, "live");
   assert.equal((await call("POST", `/api/teach/sessions/${body.id}/end`, otherTeacher.token)).status, 200);
 
@@ -306,8 +306,8 @@ test("admins see and moderate any class", async () => {
   const root = `/api/admin/live`;
   const from = new Date(Date.now() - 864e5).toISOString(), to = new Date(Date.now() + 864e5).toISOString();
   assert.equal((await call("GET", `${root}/sessions?from=${from}&to=${to}`, teacher.token)).status, 401);
-  const list = await call("GET", `${root}/sessions?from=${from}&to=${to}`, adminToken);
-  const row = list.body.sessions.find((s: Json) => s.id === sessionId);
+  const list = await call("GET", `${root}/sessions?from=${from}&to=${to}&limit=100`, adminToken);
+  const row = list.body.items.find((s: Json) => s.id === sessionId);
   assert.ok(row.joined > 0 && row.messages > 0 && row.polls > 0, JSON.stringify(row));
 
   const detail = await call("GET", `${root}/sessions/${sessionId}`, adminToken);
@@ -363,7 +363,7 @@ test("notices reach the right batch", async () => {
   const titles = async (t: string) => (await call("GET", "/api/support/notices", t)).body.notices.map((n: Json) => n.title).sort();
   assert.deepEqual(await titles(asha.token), ["All", "Batch"]);
   assert.deepEqual(await titles(outsider.token), ["All"]);
-  const audiences = (await call("GET", "/api/admin/support/notices", adminToken)).body.notices.map((n: Json) => n.audience);
+  const audiences = (await call("GET", "/api/admin/support/notices", adminToken)).body.items.map((n: Json) => n.audience);
   assert.deepEqual(audiences.sort(), ["Everyone", "Maths · A"]);
 });
 
@@ -398,7 +398,7 @@ test("admins manage a student's access; deleting an account removes only that ch
   assert.equal(await has(), false);
   assert.equal((await call("PATCH", path, adminToken, { name: "Meera S", grade: 5 })).status, 200);
   const found = await call("GET", "/api/admin/students?search=9000000031", adminToken);
-  assert.equal(found.body.students[0].name, "Meera S");
+  assert.equal(found.body.items[0].name, "Meera S");
 
   const feedback = { name: "X", mobileNumber: "9000000001", rating: 5 };
   await call("POST", "/api/feedback", asha.token, feedback);

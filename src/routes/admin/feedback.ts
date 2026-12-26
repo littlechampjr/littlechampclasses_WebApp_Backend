@@ -14,8 +14,9 @@ adminFeedbackRouter.use(requireAdminAuth);
 
 const listQuery = z.object({
   page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
   search: z.string().max(200).optional(),
+  q: z.string().max(200).optional(),
   status: z.enum(FEEDBACK_STATUS).optional(),
   rating: z.coerce.number().int().min(1).max(5).optional(),
   from: z.string().optional(),
@@ -45,8 +46,9 @@ function buildFilter(q: z.infer<typeof listQuery>): FeedbackFilter {
     }
     if (range.$gte || range.$lte) filter.createdAt = range;
   }
-  if (q.search?.trim()) {
-    const rx = new RegExp(q.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  const text = (q.q || q.search || "").trim();
+  if (text) {
+    const rx = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
     filter.$or = [{ name: rx }, { mobileNumber: rx }, { email: rx }];
   }
   return filter;
@@ -121,7 +123,7 @@ adminFeedbackRouter.get(
       total,
       page,
       limit,
-      feedbacks: rows.map((f) => ({
+      items: rows.map((f) => ({
         id: f._id.toString(),
         userId: f.user ? String(f.user) : null,
         name: f.name,

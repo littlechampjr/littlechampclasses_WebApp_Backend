@@ -4,6 +4,10 @@ import { z } from "zod";
 import { ADMIN_PERMISSIONS } from "../../constants/adminPermissions.js";
 import { requireAdminAuth, requirePermission } from "../../middleware/adminAuth.js";
 import { Teacher } from "../../models/Teacher.js";
+import { ClassSession } from "../../models/ClassSession.js";
+import { CourseTeacher } from "../../models/CourseTeacher.js";
+import { handle } from "../../live/http.js";
+import { boolFlag, containsRx, escapeRegex, paged, parsePage, phoneDigits, skipOf } from "../../util/paging.js";
 import { writeAdminAudit } from "../../services/auditService.js";
 import { asyncHandler } from "../../util/asyncHandler.js";
 import { normalizeIndianMobile } from "../../util/phone.js";
@@ -12,54 +16,68 @@ export const adminTeachersRouter = Router();
 
 adminTeachersRouter.use(requireAdminAuth);
 
-const listQuery = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  search: z.string().max(200).optional(),
-});
-
 adminTeachersRouter.get(
   "/",
   requirePermission(ADMIN_PERMISSIONS.COURSES_READ),
-  asyncHandler(async (req, res) => {
-    const parsed = listQuery.safeParse(req.query);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.flatten().fieldErrors });
-      return;
-    }
-    const { page, limit, search } = parsed.data;
+  handle(async (req, res) => {
+    const p = parsePage(req.query, {
+      active: boolFlag,
+      subject: z.string().trim().max(120).optional(),
+      hasPhone: boolFlag,
+      courseId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+    });
     const filter: Record<string, unknown> = {};
-    if (search?.trim()) {
-      const rx = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-      filter.name = rx;
+    if (p.q) {
+      const rx = containsRx(p.q)!;
+      const digits = phoneDigits(p.q);
+      filter.$or = [{ name: rx }, { subjectExpertise: rx }, ...(digits ? [{ phoneE164: new RegExp(digits) }] : [])];
     }
-    const skip = (page - 1) * limit;
+    if (p.active !== undefined) filter.isActive = p.active ? { $ne: false } : false;
+    if (p.subject) filter.subjectExpertise = new RegExp(`^${escapeRegex(p.subject)}$`, "i");
+    if (p.hasPhone !== undefined) filter.phoneE164 = p.hasPhone ? { $exists: true, $ne: "" } : { $exists: false };
+    if (p.courseId) filter._id = { $in: await CourseTeacher.distinct("teacher", { course: p.courseId }) };
     const [total, rows] = await Promise.all([
       Teacher.countDocuments(filter),
       Teacher.find(filter)
         .select("+phoneE164")
         .sort({ displayOrder: 1, createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
+        .skip(skipOf(p))
+        .limit(p.limit)
         .lean(),
     ]);
-    res.json({
-      total,
-      page,
-      limit,
-      teachers: rows.map((t) => ({
-        id: t._id.toString(),
-        name: t.name,
-        imageUrl: t.imageUrl ?? "",
-        bioLine: t.bioLine ?? "",
-        subjectExpertise: t.subjectExpertise ?? [],
-        modalTagline: t.modalTagline ?? "",
-        highlights: t.highlights ?? [],
-        displayOrder: t.displayOrder ?? 0,
-        isActive: t.isActive !== false,
-        phone: t.phoneE164?.replace(/^\+91/, "") ?? "",
-      })),
-    });
+    const ids = rows.map((t) => t._id);
+    const [links, upcoming] = await Promise.all([
+      CourseTeacher.find({ teacher: { $in: ids } })
+        .populate<{ course: { _id: unknown; title: string; marketingTitle?: string } | null }>("course", "title marketingTitle")
+        .lean(),
+      ClassSession.aggregate<{ _id: unknown; n: number }>([
+        { $match: { teacher: { $in: ids }, startsAt: { $gte: new Date() } } },
+        { $group: { _id: "$teacher", n: { $sum: 1 } } },
+      ]),
+    ]);
+    const upcomingBy = new Map(upcoming.map((u) => [String(u._id), u.n]));
+    res.json(
+      paged(
+        rows.map((t) => ({
+          id: t._id.toString(),
+          name: t.name,
+          imageUrl: t.imageUrl ?? "",
+          bioLine: t.bioLine ?? "",
+          subjectExpertise: t.subjectExpertise ?? [],
+          modalTagline: t.modalTagline ?? "",
+          highlights: t.highlights ?? [],
+          displayOrder: t.displayOrder ?? 0,
+          isActive: t.isActive !== false,
+          phone: t.phoneE164?.replace(/^\+91/, "") ?? "",
+          courses: links
+            .filter((l) => String(l.teacher) === t._id.toString() && l.course)
+            .map((l) => ({ courseId: String(l.course!._id), course: l.course!.marketingTitle || l.course!.title, subject: l.subjectLabel })),
+          upcomingClasses: upcomingBy.get(t._id.toString()) ?? 0,
+        })),
+        total,
+        p,
+      ),
+    );
   }),
 );
 
@@ -173,6 +191,8 @@ adminTeachersRouter.delete(
       return;
     }
     await Teacher.findByIdAndDelete(teacherId);
+    // Course faculty cards would otherwise point at a teacher who no longer exists.
+    await CourseTeacher.deleteMany({ teacher: teacherId });
     await writeAdminAudit({
       actorAdminId: req.admin!.id,
       action: "teacher.delete",

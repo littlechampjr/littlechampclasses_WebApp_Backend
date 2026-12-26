@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import mongoose from "mongoose";
 import { connectDb } from "./db.js";
 import { helmet, rateLimit } from "./compat/vendorMiddleware.js";
 import { env } from "./env.js";
@@ -11,6 +12,7 @@ import { feedbackRouter } from "./routes/feedback.js";
 import { interestRouter } from "./routes/interest.js";
 import { learnerMeRouter } from "./routes/learnerMe.js";
 import { registerLiveModule } from "./live/index.js";
+import { HttpError } from "./live/service.js";
 import { razorpayWebhookHandler } from "./routes/razorpayWebhook.js";
 import { teachersRouter } from "./routes/teachers.js";
 import { usersRouter } from "./routes/users.js";
@@ -159,8 +161,18 @@ app.use(
     res: express.Response,
     _next: express.NextFunction,
   ) => {
-    console.error(err);
     applyCorsIfAllowed(req, res);
+    // Expected request errors thrown from route helpers: answer them, not as a server fault.
+    if (err instanceof HttpError && err.status >= 400 && err.status < 500) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    if (err instanceof mongoose.Error.ValidationError) {
+      const fields = Object.keys(err.errors);
+      res.status(400).json({ error: `Please fill in: ${fields.join(", ")}`, fields });
+      return;
+    }
+    console.error(err);
     res.status(500).json({ error: "Internal server error" });
   },
 );

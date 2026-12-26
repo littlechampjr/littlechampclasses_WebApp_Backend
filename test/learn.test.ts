@@ -187,7 +187,7 @@ test("the admin panel manages Fun Zone videos, shown by class and publish time",
   assert.equal((await call("GET", "/api/learn/fun-zone", asha.token)).body.bites.length, 0);
   await call("POST", "/api/learn/activity", asha.token, { seconds: 30, funVideoId: id, started: true });
   const list = await call("GET", "/api/admin/learn/fun-videos?kind=bite", adminToken);
-  assert.equal(list.body.videos.find((v: Json) => v.id === id).views, 1);
+  assert.equal(list.body.items.find((v: Json) => v.id === id).views, 1);
   assert.equal((await call("DELETE", `/api/admin/learn/fun-videos/${id}`, adminToken)).status, 200);
 });
 
@@ -206,7 +206,10 @@ test("daily challenges open on their day and stay out of the Tests list", async 
   const tests = await call("GET", "/api/tests", asha.token);
   assert.equal(tests.body.tests.length, 0);
   const daily = await call("GET", "/api/admin/tests?kind=daily", adminToken);
-  assert.equal(daily.body.tests.length, 2);
+  assert.equal(daily.body.items.length, 2);
+  assert.equal(daily.body.total, 2);
+  const upcoming = await call("GET", `/api/admin/tests?kind=daily&when=upcoming&dailyFrom=${tomorrow}`, adminToken);
+  assert.deepEqual(upcoming.body.items.map((t: Json) => t.dailyOn), [tomorrow]);
 
   const z = await call("GET", "/api/learn/fun-zone", asha.token);
   assert.equal(z.body.todayChallenge.title, "Challenge today");

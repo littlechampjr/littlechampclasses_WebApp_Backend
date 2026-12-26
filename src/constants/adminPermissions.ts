@@ -20,6 +20,8 @@ export const ADMIN_PERMISSIONS = {
   STUDENTS_WRITE: "students:write",
   SUPPORT_READ: "support:read",
   SUPPORT_WRITE: "support:write",
+  LEADS_READ: "leads:read",
+  LEADS_WRITE: "leads:write",
 } as const;
 
 export type AdminPermissionKey = (typeof ADMIN_PERMISSIONS)[keyof typeof ADMIN_PERMISSIONS];

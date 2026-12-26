@@ -7,7 +7,8 @@ import { HttpError } from "../live/service.js";
 import { requireAdminAuth, requirePermission } from "../middleware/adminAuth.js";
 import { CourseBatch } from "../models/CourseBatch.js";
 import { writeAdminAudit } from "../services/auditService.js";
-import { answerDoubt, doubtQueue } from "./doubts.js";
+import { answerDoubt, doubtDto } from "./doubts.js";
+import { containsRx, paged, parsePage, skipOf } from "../util/paging.js";
 import { Doubt, Notice, ParentMeeting } from "./models.js";
 
 export const adminSupportRouter = Router();
@@ -17,7 +18,7 @@ const canRead = requirePermission(ADMIN_PERMISSIONS.SUPPORT_READ);
 const canWrite = requirePermission(ADMIN_PERMISSIONS.SUPPORT_WRITE);
 const objectId = z.string().refine((v) => mongoose.isValidObjectId(v));
 
-type BatchInfo = { code: string; course: { title: string; marketingTitle?: string } | null } | null;
+type BatchInfo = { _id?: unknown; code: string; course: { title: string; marketingTitle?: string } | null } | null;
 const label = (b: BatchInfo) => (b ? `${b.course?.marketingTitle || b.course?.title || "Program"} · ${b.code}` : "Deleted batch");
 const withCourse = { path: "batch", select: "code course", populate: { path: "course", select: "title marketingTitle" } };
 
@@ -37,7 +38,40 @@ adminSupportRouter.get(
   "/doubts",
   canRead,
   handle(async (req, res) => {
-    res.json({ doubts: await doubtQueue(req.query.answered === "1") });
+    const p = parsePage(req.query, {
+      answered: z.enum(["0", "1"]).default("0"),
+      subject: z.string().trim().max(60).optional(),
+      batchId: objectId.optional(),
+    });
+    const answered = p.answered === "1";
+    const filter: Record<string, unknown> = { answeredAt: answered ? { $ne: null } : null };
+    if (p.subject) filter.subject = p.subject;
+    if (p.batchId) filter.batch = p.batchId;
+    const rx = containsRx(p.q);
+    if (rx) filter.$or = [{ text: rx }, { subject: rx }, { answer: rx }];
+    const [total, rows] = await Promise.all([
+      Doubt.countDocuments(filter),
+      Doubt.find(filter)
+        .populate<{ user: { _id: unknown; childName?: string; childGrade?: number | null } | null }>("user", "childName childGrade")
+        .populate<{ batch: BatchInfo }>(withCourse)
+        .sort(answered ? { answeredAt: -1 } : { createdAt: 1 })
+        .skip(skipOf(p))
+        .limit(p.limit)
+        .lean(),
+    ]);
+    res.json(
+      paged(
+        rows.map((d) => ({
+          ...doubtDto(d),
+          student: d.user?.childName || "Student",
+          studentId: d.user ? String(d.user._id) : null,
+          grade: d.user?.childGrade ?? null,
+          batch: label(d.batch),
+        })),
+        total,
+        p,
+      ),
+    );
   }),
 );
 
@@ -59,19 +93,36 @@ const noticeSchema = z.object({
 adminSupportRouter.get(
   "/notices",
   canRead,
-  handle(async (_req, res) => {
-    const rows = await Notice.find().populate<{ batch: BatchInfo }>(withCourse).sort({ createdAt: -1 }).limit(100).lean();
-    // `batch` is replaced by its document, so a deleted batch and "everyone" both look empty: check the raw value.
-    const raw = new Map((await Notice.find({ _id: { $in: rows.map((n) => n._id) } }).select("batch").lean()).map((n) => [String(n._id), n.batch]));
-    res.json({
-      notices: rows.map((n) => ({
-        id: n._id.toString(),
-        title: n.title,
-        body: n.body,
-        audience: raw.get(String(n._id)) ? label(n.batch) : "Everyone",
-        at: n.createdAt.toISOString(),
-      })),
-    });
+  handle(async (req, res) => {
+    const p = parsePage(req.query, { batchId: objectId.optional(), audience: z.enum(["everyone", "batch"]).optional() });
+    const filter: Record<string, unknown> = {};
+    if (p.batchId) filter.batch = p.batchId;
+    if (p.audience === "everyone") filter.batch = null;
+    if (p.audience === "batch" && !p.batchId) filter.batch = { $ne: null };
+    const rx = containsRx(p.q);
+    if (rx) filter.$or = [{ title: rx }, { body: rx }];
+    const [total, raw] = await Promise.all([
+      Notice.countDocuments(filter),
+      Notice.find(filter).sort({ createdAt: -1 }).skip(skipOf(p)).limit(p.limit).lean(),
+    ]);
+    // Look the batches up separately: a deleted batch and "everyone" must not look alike.
+    const batches = await CourseBatch.find({ _id: { $in: raw.map((n) => n.batch).filter(Boolean) } })
+      .populate<{ course: { title: string; marketingTitle?: string } | null }>("course", "title marketingTitle")
+      .lean();
+    const batchBy = new Map(batches.map((b) => [String(b._id), b]));
+    res.json(
+      paged(
+        raw.map((n) => ({
+          id: n._id.toString(),
+          title: n.title,
+          body: n.body,
+          audience: n.batch ? label(batchBy.get(String(n.batch)) ?? null) : "Everyone",
+          at: n.createdAt.toISOString(),
+        })),
+        total,
+        p,
+      ),
+    );
   }),
 );
 
@@ -101,24 +152,47 @@ const meetingSchema = z.object({
 adminSupportRouter.get(
   "/meetings",
   canRead,
-  handle(async (_req, res) => {
-    const rows = await ParentMeeting.find({ startsAt: { $gte: new Date(Date.now() - 7 * 864e5) } })
-      .populate<{ batch: BatchInfo }>(withCourse)
-      .populate<{ user: { childName?: string; phoneE164: string } | null }>("user", "childName phoneE164")
-      .sort({ startsAt: 1 })
-      .limit(500)
-      .lean();
-    res.json({
-      meetings: rows.map((m) => ({
-        id: m._id.toString(),
-        batch: label(m.batch),
-        teacherName: m.teacherName,
-        startsAt: m.startsAt.toISOString(),
-        durationMinutes: m.durationMinutes,
-        meetUrl: m.meetUrl,
-        bookedBy: m.user ? `${m.user.childName || "Student"} · ${m.user.phoneE164}` : null,
-      })),
+  handle(async (req, res) => {
+    const p = parsePage(req.query, {
+      booked: z.enum(["1", "0"]).optional(),
+      batchId: objectId.optional(),
+      when: z.enum(["upcoming", "past", "all"]).default("upcoming"),
     });
+    const now = Date.now();
+    const filter: Record<string, unknown> = {};
+    if (p.when === "upcoming") filter.startsAt = { $gte: new Date(now - 60 * 60_000) };
+    if (p.when === "past") filter.startsAt = { $lt: new Date(now) };
+    if (p.booked === "1") filter.user = { $ne: null };
+    if (p.booked === "0") filter.user = null;
+    if (p.batchId) filter.batch = p.batchId;
+    const rx = containsRx(p.q);
+    if (rx) filter.teacherName = rx;
+    const [total, rows] = await Promise.all([
+      ParentMeeting.countDocuments(filter),
+      ParentMeeting.find(filter)
+        .populate<{ batch: BatchInfo }>(withCourse)
+        .populate<{ user: { _id: unknown; childName?: string; phoneE164: string } | null }>("user", "childName phoneE164")
+        .sort({ startsAt: p.when === "past" ? -1 : 1 })
+        .skip(skipOf(p))
+        .limit(p.limit)
+        .lean(),
+    ]);
+    res.json(
+      paged(
+        rows.map((m) => ({
+          id: m._id.toString(),
+          batch: label(m.batch),
+          teacherName: m.teacherName,
+          startsAt: m.startsAt.toISOString(),
+          durationMinutes: m.durationMinutes,
+          meetUrl: m.meetUrl,
+          bookedBy: m.user ? `${m.user.childName || "Student"} · ${m.user.phoneE164}` : null,
+          studentId: m.user ? String(m.user._id) : null,
+        })),
+        total,
+        p,
+      ),
+    );
   }),
 );
 

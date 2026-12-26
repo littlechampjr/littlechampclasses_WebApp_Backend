@@ -10,14 +10,20 @@ import { writeAdminAudit } from "../../services/auditService.js";
 import { mapPurchaseFlow } from "../../services/coursePurchasePricing.js";
 import { validateCourseForPublish } from "../../services/publishValidation.js";
 import { asyncHandler } from "../../util/asyncHandler.js";
+import { handle } from "../../live/http.js";
+import { phaseOf } from "../../live/service.js";
+import { LiveClass } from "../../live/models.js";
+import { BookDemoEnrollment } from "../../models/BookDemoEnrollment.js";
+import { ClassSession } from "../../models/ClassSession.js";
+import { CourseBatch } from "../../models/CourseBatch.js";
+import { CoursePurchase } from "../../models/CoursePurchase.js";
+import { Enrollment } from "../../models/Enrollment.js";
+import { boolFlag, containsRx, paged, parsePage, skipOf } from "../../util/paging.js";
+import { batchLabel, withBatchCourse, type BatchInfo } from "./shared.js";
 
 export const adminCoursesRouter = Router();
 
 adminCoursesRouter.use(requireAdminAuth);
-
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 function mapOutlineSubjectDoc(sub: {
   key: string;
@@ -83,65 +89,98 @@ function mapOutlineSubjectDoc(sub: {
   };
 }
 
-const listQuery = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  search: z.string().max(200).optional(),
-  status: z.enum(["draft", "published", "all"]).optional().default("all"),
-});
-
 adminCoursesRouter.get(
   "/",
   requirePermission(ADMIN_PERMISSIONS.COURSES_READ),
-  asyncHandler(async (req, res) => {
-    const parsed = listQuery.safeParse(req.query);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.flatten().fieldErrors });
-      return;
-    }
-    const { page, limit, search, status } = parsed.data;
+  handle(async (req, res) => {
+    const p = parsePage(req.query, {
+      status: z.enum(["draft", "published", "all"]).default("all"),
+      track: z.enum(["after-school", "english", "maths", "activity"]).optional(),
+      kind: z.enum(["demo", "paid"]).optional(),
+      active: boolFlag,
+      sort: z.enum(["updated", "newest", "title"]).default("updated"),
+    });
     const filter: Record<string, unknown> = {};
-    if (status !== "all") {
-      filter.status = status;
-    }
-    if (search?.trim()) {
-      const rx = new RegExp(escapeRegex(search.trim()), "i");
-      filter.$or = [{ title: rx }, { slug: rx }];
-    }
+    if (p.status !== "all") filter.status = p.status;
+    if (p.track) filter.track = p.track;
+    if (p.kind === "demo") filter.bookDemoEnabled = true;
+    if (p.kind === "paid") filter.bookDemoEnabled = { $ne: true };
+    if (p.active !== undefined) filter.isActive = p.active;
+    const rx = containsRx(p.q);
+    if (rx) filter.$or = [{ title: rx }, { slug: rx }, { marketingTitle: rx }];
+    const sort: Record<string, 1 | -1> = p.sort === "title" ? { title: 1 } : p.sort === "newest" ? { createdAt: -1 } : { updatedAt: -1 };
 
-    const skip = (page - 1) * limit;
     const [total, rows] = await Promise.all([
       Course.countDocuments(filter),
-      Course.find(filter).sort({ updatedAt: -1 }).skip(skip).limit(limit).lean(),
+      Course.find(filter).sort(sort).skip(skipOf(p)).limit(p.limit).lean(),
     ]);
-
-    res.json({
-      total,
-      page,
-      limit,
-      courses: rows.map((c) => ({
-        id: c._id.toString(),
-        title: c.title,
-        slug: c.slug,
-        status: c.status ?? "published",
-        isActive: c.isActive,
-        tags: c.tags ?? [],
-        track: c.track,
-        pricePaise: c.pricePaise,
-        compareAtPricePaise: c.compareAtPricePaise ?? null,
-        scheduleStartsAt: c.scheduleStartsAt ?? null,
-        scheduleEndsAt: c.scheduleEndsAt ?? null,
-        updatedAt: c.updatedAt,
-      })),
-    });
+    const counts = await courseCounts(rows.map((c) => c._id));
+    res.json(
+      paged(
+        rows.map((c) => ({
+          id: c._id.toString(),
+          title: c.title,
+          marketingTitle: c.marketingTitle ?? "",
+          slug: c.slug,
+          status: c.status ?? "published",
+          isActive: c.isActive,
+          tags: c.tags ?? [],
+          track: c.track,
+          thumbnailUrl: c.thumbnailUrl ?? "",
+          pricePaise: c.pricePaise,
+          compareAtPricePaise: c.compareAtPricePaise ?? null,
+          bookDemoEnabled: Boolean(c.bookDemoEnabled),
+          isDemo: Boolean(c.isDemo),
+          purchaseFlowEnabled: Boolean(mapPurchaseFlow(c.purchaseFlow)),
+          scheduleStartsAt: c.scheduleStartsAt ?? null,
+          scheduleEndsAt: c.scheduleEndsAt ?? null,
+          updatedAt: c.updatedAt,
+          ...(counts.get(c._id.toString()) ?? { batches: 0, students: 0, faculty: 0, upcomingClasses: 0 }),
+        })),
+        total,
+        p,
+      ),
+    );
   }),
 );
+
+/** Batches, active students, faculty and classes still to come, per course. */
+async function courseCounts(ids: mongoose.Types.ObjectId[]) {
+  const batches = await CourseBatch.find({ course: { $in: ids } }).select("course").lean();
+  const batchIds = batches.map((b) => b._id);
+  const courseOfBatch = new Map(batches.map((b) => [String(b._id), String(b.course)]));
+  const [students, faculty, upcoming] = await Promise.all([
+    Enrollment.aggregate<{ _id: unknown; n: number }>([
+      { $match: { batch: { $in: batchIds }, status: "active" } },
+      { $group: { _id: "$batch", n: { $sum: 1 } } },
+    ]),
+    CourseTeacher.aggregate<{ _id: unknown; n: number }>([
+      { $match: { course: { $in: ids } } },
+      { $group: { _id: "$course", n: { $sum: 1 } } },
+    ]),
+    ClassSession.aggregate<{ _id: unknown; n: number }>([
+      { $match: { batch: { $in: batchIds }, startsAt: { $gte: new Date() } } },
+      { $group: { _id: "$batch", n: { $sum: 1 } } },
+    ]),
+  ]);
+  const out = new Map<string, { batches: number; students: number; faculty: number; upcomingClasses: number }>();
+  const get = (id: string) => {
+    if (!out.has(id)) out.set(id, { batches: 0, students: 0, faculty: 0, upcomingClasses: 0 });
+    return out.get(id)!;
+  };
+  for (const b of batches) get(String(b.course)).batches += 1;
+  for (const s of students) get(courseOfBatch.get(String(s._id)) ?? "").students += s.n;
+  for (const u of upcoming) get(courseOfBatch.get(String(u._id)) ?? "").upcomingClasses += u.n;
+  for (const f of faculty) get(String(f._id)).faculty = f.n;
+  return out;
+}
 
 const courseCreateBody = z.object({
   title: z.string().min(1).max(400),
   slug: z.string().min(1).max(160),
-  description: z.string().min(1),
-  detailDescription: z.string().optional().default(""),
+  description: z.string().trim().min(1, "Add a short description"),
+  /** Shown on the course page; the model requires text here. */
+  detailDescription: z.string().trim().min(1, "Add a detailed description for the course page"),
   track: z.enum(["after-school", "english", "maths", "activity"]),
   pricePaise: z.number().int().min(0),
   compareAtPricePaise: z.number().int().min(0).nullable().optional(),
@@ -167,7 +206,9 @@ adminCoursesRouter.post(
   asyncHandler(async (req, res) => {
     const parsed = courseCreateBody.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+      const fieldErrors = parsed.error.flatten().fieldErrors;
+      const first = Object.entries(fieldErrors)[0];
+      res.status(400).json({ error: first ? `${first[0]}: ${first[1]?.[0] ?? "invalid"}` : "Check the form", fieldErrors });
       return;
     }
     const b = parsed.data;
@@ -640,6 +681,72 @@ byCourse.put(
     });
 
     res.json({ ok: true });
+  }),
+);
+
+/** Course at a glance: who teaches it, who studies it, what is next, and what it earned. */
+byCourse.get(
+  "/overview",
+  requirePermission(ADMIN_PERMISSIONS.COURSES_READ),
+  handle(async (req, res) => {
+    const p = courseIdParam.safeParse(req.params);
+    if (!p.success) {
+      res.status(400).json({ error: "Invalid course id" });
+      return;
+    }
+    const course = await Course.findById(p.data.courseId).lean();
+    if (!course) {
+      res.status(404).json({ error: "Course not found" });
+      return;
+    }
+    const batches = await CourseBatch.find({ course: course._id }).select("_id code isActive").lean();
+    const batchIds = batches.map((b) => b._id);
+    const now = new Date();
+    const [counts, nextClasses, held, revenue, demoPaid, demoAll, recordings] = await Promise.all([
+      courseCounts([course._id]),
+      ClassSession.find({ batch: { $in: batchIds }, startsAt: { $gte: new Date(now.getTime() - 60 * 60_000) } })
+        .populate<{ batch: BatchInfo }>(withBatchCourse)
+        .sort({ startsAt: 1 })
+        .limit(5)
+        .lean(),
+      ClassSession.countDocuments({ batch: { $in: batchIds }, startsAt: { $lt: now } }),
+      CoursePurchase.aggregate<{ n: number; paise: number }>([
+        { $match: { course: course._id, status: "paid" } },
+        { $group: { _id: null, n: { $sum: 1 }, paise: { $sum: "$amountPaise" } } },
+      ]),
+      BookDemoEnrollment.aggregate<{ n: number; paise: number }>([
+        { $match: { course: course._id, status: "paid" } },
+        { $group: { _id: null, n: { $sum: 1 }, paise: { $sum: "$amountPaise" } } },
+      ]),
+      BookDemoEnrollment.countDocuments({ course: course._id }),
+      LiveClass.countDocuments({
+        session: { $in: await ClassSession.find({ batch: { $in: batchIds } }).distinct("_id") },
+        recordingUrl: { $nin: ["", null] },
+      }),
+    ]);
+    const lives = await LiveClass.find({ session: { $in: nextClasses.map((s) => s._id) } }).lean();
+    const liveBy = new Map(lives.map((l) => [String(l.session), l]));
+    const c = counts.get(course._id.toString()) ?? { batches: 0, students: 0, faculty: 0, upcomingClasses: 0 };
+    res.json({
+      ...c,
+      activeBatches: batches.filter((b) => b.isActive).length,
+      classesHeld: held,
+      recordings,
+      programSales: revenue[0]?.n ?? 0,
+      demoBookingsPaid: demoPaid[0]?.n ?? 0,
+      demoBookingsTotal: demoAll,
+      revenueRupees: ((revenue[0]?.paise ?? 0) + (demoPaid[0]?.paise ?? 0)) / 100,
+      nextClasses: nextClasses.map((s) => ({
+        id: s._id.toString(),
+        title: s.title,
+        subject: s.subject,
+        teacherName: s.teacherName ?? "",
+        startsAt: s.startsAt.toISOString(),
+        durationMinutes: s.durationMinutes,
+        batch: batchLabel(s.batch),
+        phase: phaseOf(s, liveBy.get(s._id.toString())),
+      })),
+    });
   }),
 );
 

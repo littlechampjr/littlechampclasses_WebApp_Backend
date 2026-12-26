@@ -8,60 +8,80 @@ import { requireAdminAuth, requirePermission } from "../../middleware/adminAuth.
 import { Test } from "../../models/Test.js";
 import { writeAdminAudit } from "../../services/auditService.js";
 import { asyncHandler } from "../../util/asyncHandler.js";
+import { handle } from "../../live/http.js";
+import { TestAttempt } from "../../models/TestAttempt.js";
+import { boolFlag, containsRx, paged, parsePage, skipOf } from "../../util/paging.js";
+import { todayYmd } from "../../util/scheduleTime.js";
 
 export const adminTestsRouter = Router();
 
 adminTestsRouter.use(requireAdminAuth);
 
-const listQuery = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(50).default(20),
-  search: z.string().max(200).optional(),
-  kind: z.enum(["test", "daily"]).optional(),
-});
+const ymdZ = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 adminTestsRouter.get(
   "/",
   requirePermission(ADMIN_PERMISSIONS.COURSES_READ),
-  asyncHandler(async (req, res) => {
-    const parsed = listQuery.safeParse(req.query);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.flatten().fieldErrors });
-      return;
-    }
-    const { page, limit, search, kind } = parsed.data;
+  handle(async (req, res) => {
+    const p = parsePage(req.query, {
+      kind: z.enum(["test", "daily"]).optional(),
+      active: boolFlag,
+      courseId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+      /** Daily challenges: from today on, or before today. */
+      when: z.enum(["upcoming", "past", "all"]).default("all"),
+      dailyFrom: ymdZ.optional(),
+      dailyTo: ymdZ.optional(),
+    });
     const filter: Record<string, unknown> = {};
-    if (kind === "daily") filter.kind = "daily";
-    if (kind === "test") filter.kind = { $ne: "daily" };
-    if (search?.trim()) {
-      const rx = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-      filter.$or = [{ title: rx }, { slug: rx }];
-    }
-    const skip = (page - 1) * limit;
+    if (p.kind === "daily") filter.kind = "daily";
+    if (p.kind === "test") filter.kind = { $ne: "daily" };
+    if (p.active !== undefined) filter.isActive = p.active;
+    if (p.courseId) filter.courseIds = new mongoose.Types.ObjectId(p.courseId);
+    const today = todayYmd(env.scheduleTz);
+    const day: Record<string, string> = {};
+    if (p.when === "upcoming") day.$gte = today;
+    if (p.when === "past") day.$lt = today;
+    if (p.dailyFrom) day.$gte = p.dailyFrom > (day.$gte ?? "") ? p.dailyFrom : day.$gte!;
+    if (p.dailyTo) day.$lte = p.dailyTo;
+    if (Object.keys(day).length) filter.dailyOn = day;
+    const rx = containsRx(p.q);
+    if (rx) filter.$or = [{ title: rx }, { slug: rx }, { subject: rx }];
+    const sort: Record<string, 1 | -1> =
+      p.kind === "daily" ? (p.when === "past" ? { dailyOn: -1, _id: 1 } : { dailyOn: 1, _id: 1 }) : { updatedAt: -1 };
     const [total, rows] = await Promise.all([
       Test.countDocuments(filter),
-      Test.find(filter).sort({ updatedAt: -1 }).skip(skip).limit(limit).lean(),
+      Test.find(filter).select("-questions.explanation").sort(sort).skip(skipOf(p)).limit(p.limit).lean(),
     ]);
-    res.json({
-      total,
-      page,
-      limit,
-      tests: rows.map((t) => ({
-        id: t._id.toString(),
-        slug: t.slug,
-        title: t.title,
-        isActive: t.isActive !== false,
-        recommended: Boolean(t.recommended),
-        kind: t.kind ?? "test",
-        subject: t.subject ?? "",
-        grades: t.grades ?? [],
-        dailyOn: t.dailyOn ?? null,
-        durationMins: t.durationMins,
-        totalMarks: t.totalMarks,
-        courseIds: (t.courseIds ?? []).map(String),
-        updatedAt: t.updatedAt,
-      })),
-    });
+    const attempts = await TestAttempt.aggregate<{ _id: unknown; n: number; avg: number | null }>([
+      { $match: { test: { $in: rows.map((t) => t._id) }, status: "submitted" } },
+      { $group: { _id: "$test", n: { $sum: 1 }, avg: { $avg: "$result.accuracyPct" } } },
+    ]);
+    const attemptsBy = new Map(attempts.map((a) => [String(a._id), a]));
+    res.json(
+      paged(
+        rows.map((t) => ({
+          id: t._id.toString(),
+          slug: t.slug,
+          title: t.title,
+          isActive: t.isActive !== false,
+          recommended: Boolean(t.recommended),
+          kind: t.kind ?? "test",
+          subject: t.subject ?? "",
+          grades: t.grades ?? [],
+          dailyOn: t.dailyOn ?? null,
+          durationMins: t.durationMins,
+          totalMarks: t.totalMarks,
+          questionCount: t.questions?.length ?? 0,
+          courseIds: (t.courseIds ?? []).map(String),
+          submissions: attemptsBy.get(t._id.toString())?.n ?? 0,
+          avgAccuracyPct:
+            attemptsBy.get(t._id.toString())?.avg != null ? Math.round(attemptsBy.get(t._id.toString())!.avg!) : null,
+          updatedAt: t.updatedAt,
+        })),
+        total,
+        p,
+      ),
+    );
   }),
 );
 

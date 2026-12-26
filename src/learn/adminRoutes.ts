@@ -10,6 +10,7 @@ import { writeAdminAudit } from "../services/auditService.js";
 import { FUN_VIDEO_KINDS, FunVideo } from "./models.js";
 import { buildReportCard } from "./reportCard.js";
 import { learningStreak } from "./streak.js";
+import { boolFlag, containsRx, paged, parsePage, skipOf } from "../util/paging.js";
 
 export const adminLearnRouter = Router();
 adminLearnRouter.use(requireAdminAuth);
@@ -51,13 +52,28 @@ adminLearnRouter.get(
   "/fun-videos",
   canRead,
   handle(async (req, res) => {
-    const kind = z.enum(FUN_VIDEO_KINDS).optional().safeParse(req.query.kind);
-    if (!kind.success) throw new HttpError(400, "Unknown video type");
-    const rows = await FunVideo.find(kind.data ? { kind: kind.data } : {})
-      .sort({ publishAt: -1 })
-      .limit(500)
-      .lean();
-    res.json({ videos: rows.map(dto) });
+    const p = parsePage(req.query, {
+      kind: z.enum(FUN_VIDEO_KINDS).optional(),
+      active: boolFlag,
+      /** live: active and already published; scheduled: publishes later. */
+      state: z.enum(["live", "scheduled", "hidden"]).optional(),
+      grade: z.coerce.number().int().min(1).max(12).optional(),
+    });
+    const filter: Record<string, unknown> = {};
+    if (p.kind) filter.kind = p.kind;
+    if (p.active !== undefined) filter.isActive = p.active;
+    const now = new Date();
+    if (p.state === "live") Object.assign(filter, { isActive: true, publishAt: { $lte: now } });
+    if (p.state === "scheduled") Object.assign(filter, { isActive: true, publishAt: { $gt: now } });
+    if (p.state === "hidden") filter.isActive = false;
+    if (p.grade) filter.$and = [{ $or: [{ grades: p.grade }, { grades: { $size: 0 } }] }];
+    const rx = containsRx(p.q);
+    if (rx) filter.$or = [{ title: rx }, { subject: rx }];
+    const [total, rows] = await Promise.all([
+      FunVideo.countDocuments(filter),
+      FunVideo.find(filter).sort({ publishAt: -1, _id: -1 }).skip(skipOf(p)).limit(p.limit).lean(),
+    ]);
+    res.json(paged(rows.map(dto), total, p));
   }),
 );
 

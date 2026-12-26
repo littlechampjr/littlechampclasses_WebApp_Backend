@@ -8,6 +8,7 @@ import { User } from "../models/User.js";
 import { writeAdminAudit } from "../services/auditService.js";
 import { allowStudentBack, changeSettings, deleteMessage, endClass, removeStudent, saveMaterials } from "./actions.js";
 import { handle } from "./http.js";
+import { containsRx, paged, parsePage, skipOf } from "../util/paging.js";
 import { LiveAttendance, LiveClass, LiveMessage, LivePoll, LivePollAnswer } from "./models.js";
 import { classReport } from "./report.js";
 import { HttpError, batchLeaderboard, leaderboard, loadSession, openHands, phaseOf } from "./service.js";
@@ -34,13 +35,28 @@ adminLiveRouter.get(
   "/sessions",
   canRead,
   handle(async (req, res) => {
-    const range = z.object({ from: z.coerce.date(), to: z.coerce.date() }).safeParse(req.query);
-    if (!range.success) throw new HttpError(400, "from and to must be dates");
-    const sessions = await ClassSession.find({ startsAt: { $gte: range.data.from, $lt: range.data.to } })
-      .populate<{ batch: BatchInfo }>(withCourse)
-      .sort({ startsAt: 1 })
-      .limit(500)
-      .lean();
+    const p = parsePage(req.query, {
+      from: z.coerce.date(),
+      to: z.coerce.date(),
+      batchId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+      teacherId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+      subject: z.string().trim().max(120).optional(),
+    });
+    const filter: Record<string, unknown> = { startsAt: { $gte: p.from, $lt: p.to } };
+    if (p.batchId) filter.batch = p.batchId;
+    if (p.teacherId) filter.teacher = p.teacherId;
+    if (p.subject) filter.subject = p.subject;
+    const rx = containsRx(p.q);
+    if (rx) filter.$or = [{ title: rx }, { subject: rx }, { teacherName: rx }];
+    const [total, sessions] = await Promise.all([
+      ClassSession.countDocuments(filter),
+      ClassSession.find(filter)
+        .populate<{ batch: BatchInfo }>(withCourse)
+        .sort({ startsAt: 1, _id: 1 })
+        .skip(skipOf(p))
+        .limit(p.limit)
+        .lean(),
+    ]);
     const ids = sessions.map((s) => s._id);
     const [lives, joined, messages, polls] = await Promise.all([
       LiveClass.find({ session: { $in: ids } }).lean(),
@@ -49,26 +65,31 @@ adminLiveRouter.get(
       counts(LivePoll, ids),
     ]);
     const liveBy = new Map(lives.map((l) => [String(l.session), l]));
-    res.json({
-      sessions: sessions.map((s) => {
-        const id = s._id.toString();
-        const live = liveBy.get(id);
-        return {
-          id,
-          title: s.title,
-          subject: s.subject,
-          teacherName: s.teacherName,
-          startsAt: s.startsAt.toISOString(),
-          durationMinutes: s.durationMinutes,
-          batch: batchLabel(s.batch),
-          phase: phaseOf(s, live),
-          joined: joined.get(id) ?? 0,
-          messages: messages.get(id) ?? 0,
-          polls: polls.get(id) ?? 0,
-          hasRecording: Boolean(live?.recordingUrl),
-        };
-      }),
-    });
+    res.json(
+      paged(
+        sessions.map((s) => {
+          const id = s._id.toString();
+          const live = liveBy.get(id);
+          return {
+            id,
+            title: s.title,
+            subject: s.subject,
+            teacherName: s.teacherName,
+            hasTeacher: Boolean(s.teacher),
+            startsAt: s.startsAt.toISOString(),
+            durationMinutes: s.durationMinutes,
+            batch: batchLabel(s.batch),
+            phase: phaseOf(s, live),
+            joined: joined.get(id) ?? 0,
+            messages: messages.get(id) ?? 0,
+            polls: polls.get(id) ?? 0,
+            hasRecording: Boolean(live?.recordingUrl),
+          };
+        }),
+        total,
+        p,
+      ),
+    );
   }),
 );
 
@@ -127,7 +148,10 @@ adminLiveRouter.get(
   canRead,
   handle(async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.batchId)) throw new HttpError(400, "Invalid batch");
-    res.json(await batchLeaderboard(req.params.batchId, req.query.days === "30" ? 30 : 7, null));
+    const board = await batchLeaderboard(req.params.batchId, req.query.days === "30" ? 30 : 7, null);
+    // The ranking is computed whole; it is paged here so the table matches every other list.
+    const p = parsePage(req.query);
+    res.json({ ...paged(board.top.slice(skipOf(p), skipOf(p) + p.limit), board.top.length, p), totalPolls: board.totalPolls, top: board.top });
   }),
 );
 

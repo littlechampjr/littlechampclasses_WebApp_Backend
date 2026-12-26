@@ -3,6 +3,7 @@ import type { Types } from "mongoose";
 import { z } from "zod";
 import { Course } from "../models/Course.js";
 import { CourseBatch } from "../models/CourseBatch.js";
+import { bookableBatchFilter } from "../util/bookableBatch.js";
 import { CoursePurchase } from "../models/CoursePurchase.js";
 import { Enrollment } from "../models/Enrollment.js";
 import { User } from "../models/User.js";
@@ -96,7 +97,7 @@ type BatchPick = { batchId: string; dateRangeLabel: string };
 async function loadDefaultBatch(course: CourseLean): Promise<BatchPick> {
   const pf = mapPurchaseFlow(course.purchaseFlow);
   const cid = course._id as Types.ObjectId;
-  const first = await CourseBatch.findOne({ course: cid, isActive: true }).sort({
+  const first = await CourseBatch.findOne({ course: cid, ...bookableBatchFilter() }).sort({
     sortOrder: 1,
     startsAt: 1,
   });
@@ -211,10 +212,10 @@ export async function postCreateCoursePurchaseOrder(req: Request, res: Response)
   const batch = await CourseBatch.findOne({
     _id: parsed.data.batchId,
     course: course._id,
-    isActive: true,
+    ...bookableBatchFilter(),
   }).lean();
   if (!batch) {
-    res.status(400).json({ error: "Invalid batch for this course" });
+    res.status(400).json({ error: "This batch is no longer open. Please choose another batch." });
     return;
   }
   // Stops a family paying twice, e.g. once on the website and again in the app.

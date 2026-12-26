@@ -2,6 +2,7 @@ import type { Types } from "mongoose";
 import { Router } from "express";
 import { Course } from "../models/Course.js";
 import { CourseBatch } from "../models/CourseBatch.js";
+import { bookableBatchFilter } from "../util/bookableBatch.js";
 import { requireAuth } from "../middleware/auth.js";
 import { mapPurchaseFlowPublicDto } from "../util/mapPurchaseFlowDto.js";
 import { asyncHandler } from "../util/asyncHandler.js";
@@ -59,15 +60,17 @@ export function mapBatchesForCourse(programTitle: string, batches: BatchLean[]):
   });
 }
 
+/** `bookableOnly` drops batches that are already over, for anything a family can still book. */
 export async function loadBatchesGrouped(
   courseIds: Types.ObjectId[],
+  opts: { bookableOnly?: boolean } = {},
 ): Promise<Map<string, BatchLean[]>> {
   if (courseIds.length === 0) {
     return new Map();
   }
   const list = await CourseBatch.find({
     course: { $in: courseIds },
-    isActive: true,
+    ...(opts.bookableOnly ? bookableBatchFilter() : { isActive: true }),
   })
     .sort({ sortOrder: 1, startsAt: 1 })
     .lean();
@@ -162,7 +165,7 @@ coursesRouter.get(
       .sort({ updatedAt: -1 })
       .lean();
     const ids = found.map((c) => c._id as Types.ObjectId);
-    const batchMap = await loadBatchesGrouped(ids);
+    const batchMap = await loadBatchesGrouped(ids, { bookableOnly: true });
     res.json({
       courses: found.map((c) => {
         const cl = c as CourseLean;
@@ -183,7 +186,7 @@ coursesRouter.get(
     const bySlug = new Map(found.map((doc) => [doc.slug, doc]));
     const ordered = HOME_FEATURED_SLUGS.map((slug) => bySlug.get(slug)).filter(Boolean) as CourseLean[];
     const ids = ordered.map((c) => c._id as Types.ObjectId);
-    const batchMap = await loadBatchesGrouped(ids);
+    const batchMap = await loadBatchesGrouped(ids, { bookableOnly: true });
     res.json({
       courses: ordered.map((c) => {
         const programTitle = programTitleFromCourse(c);
@@ -239,7 +242,7 @@ coursesRouter.get(
     return;
   }
   const cl = c as CourseLean;
-  const batchMap = await loadBatchesGrouped([c._id as Types.ObjectId]);
+  const batchMap = await loadBatchesGrouped([c._id as Types.ObjectId], { bookableOnly: true });
   const programTitle = programTitleFromCourse(cl);
   const raw = batchMap.get(c._id.toString()) ?? [];
   const batches = mapBatchesForCourse(programTitle, raw);

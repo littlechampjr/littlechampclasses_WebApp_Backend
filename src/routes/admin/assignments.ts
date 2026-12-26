@@ -6,52 +6,60 @@ import { requireAdminAuth, requirePermission } from "../../middleware/adminAuth.
 import { CourseAssignment } from "../../models/CourseAssignment.js";
 import { writeAdminAudit } from "../../services/auditService.js";
 import { asyncHandler } from "../../util/asyncHandler.js";
+import { handle } from "../../live/http.js";
+import { boolFlag, containsRx, paged, parsePage, skipOf } from "../../util/paging.js";
 
 export const adminAssignmentsRouter = Router();
 
 adminAssignmentsRouter.use(requireAdminAuth);
 
-const listQuery = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  courseId: z.string().optional(),
-});
-
 adminAssignmentsRouter.get(
   "/",
   requirePermission(ADMIN_PERMISSIONS.COURSES_READ),
-  asyncHandler(async (req, res) => {
-    const parsed = listQuery.safeParse(req.query);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.flatten().fieldErrors });
-      return;
-    }
-    const { page, limit, courseId } = parsed.data;
+  handle(async (req, res) => {
+    const p = parsePage(req.query, {
+      courseId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+      batchId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+      active: boolFlag,
+      when: z.enum(["upcoming", "past", "all"]).default("all"),
+    });
     const filter: Record<string, unknown> = {};
-    if (courseId && mongoose.isValidObjectId(courseId)) {
-      filter.course = courseId;
-    }
-    const skip = (page - 1) * limit;
+    if (p.courseId) filter.course = p.courseId;
+    if (p.batchId) filter.batch = p.batchId;
+    if (p.active !== undefined) filter.isActive = p.active;
+    if (p.when === "upcoming") filter.dueAt = { $gte: new Date() };
+    if (p.when === "past") filter.dueAt = { $lt: new Date() };
+    const rx = containsRx(p.q);
+    if (rx) filter.$or = [{ title: rx }, { description: rx }];
     const [total, rows] = await Promise.all([
       CourseAssignment.countDocuments(filter),
-      CourseAssignment.find(filter).sort({ dueAt: -1 }).skip(skip).limit(limit).lean(),
+      CourseAssignment.find(filter)
+        .populate<{ course: { title: string; marketingTitle?: string } | null }>("course", "title marketingTitle")
+        .populate<{ batch: { code: string } | null }>("batch", "code")
+        .sort({ dueAt: p.when === "upcoming" ? 1 : -1 })
+        .skip(skipOf(p))
+        .limit(p.limit)
+        .lean(),
     ]);
-    res.json({
-      total,
-      page,
-      limit,
-      assignments: rows.map((a) => ({
-        id: a._id.toString(),
-        courseId: String(a.course),
-        batchId: a.batch ? String(a.batch) : null,
-        title: a.title,
-        description: a.description ?? "",
-        dueAt: a.dueAt,
-        attachmentUrl: a.attachmentUrl ?? "",
-        isActive: a.isActive !== false,
-        sortOrder: a.sortOrder ?? 0,
-      })),
-    });
+    res.json(
+      paged(
+        rows.map((a) => ({
+          id: a._id.toString(),
+          courseId: a.course ? String((a.course as unknown as { _id: unknown })._id) : "",
+          course: a.course?.marketingTitle || a.course?.title || "Deleted course",
+          batchId: a.batch ? String((a.batch as unknown as { _id: unknown })._id) : null,
+          batchCode: a.batch?.code ?? "",
+          title: a.title,
+          description: a.description ?? "",
+          dueAt: a.dueAt,
+          attachmentUrl: a.attachmentUrl ?? "",
+          isActive: a.isActive !== false,
+          sortOrder: a.sortOrder ?? 0,
+        })),
+        total,
+        p,
+      ),
+    );
   }),
 );
 

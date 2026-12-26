@@ -4,6 +4,7 @@ import { z } from "zod";
 import { BookDemoEnrollment } from "../models/BookDemoEnrollment.js";
 import { Course } from "../models/Course.js";
 import { CourseBatch } from "../models/CourseBatch.js";
+import { bookableBatchFilter } from "../util/bookableBatch.js";
 import { User } from "../models/User.js";
 import { requireAuth } from "../middleware/auth.js";
 import { requireBookDemoToken } from "../middleware/bookDemoAuth.js";
@@ -88,10 +89,10 @@ bookDemoRouter.post(
     const batch = await CourseBatch.findOne({
       _id: parsed.data.batchId,
       course: course._id,
-      isActive: true,
+      ...bookableBatchFilter(),
     }).lean();
     if (!batch) {
-      res.status(404).json({ error: "Batch not found." });
+      res.status(404).json({ error: "This batch is no longer open. Please choose another batch." });
       return;
     }
 
@@ -296,10 +297,10 @@ bookDemoRouter.post(
     const batch = await CourseBatch.findOne({
       _id: parsed.data.batchId,
       course: course._id,
-      isActive: true,
+      ...bookableBatchFilter(),
     }).lean();
     if (!batch) {
-      res.status(404).json({ error: "Batch not found." });
+      res.status(404).json({ error: "This batch is no longer open. Please choose another batch." });
       return;
     }
 

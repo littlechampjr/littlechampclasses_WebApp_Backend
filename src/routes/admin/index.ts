@@ -8,6 +8,7 @@ import { adminCoursesRouter } from "./courses.js";
 import { adminDashboardRouter } from "./dashboard.js";
 import { adminFaqsRouter } from "./faqs.js";
 import { adminFeedbackRouter } from "./feedback.js";
+import { adminLeadsRouter } from "./leads.js";
 import {
   adminBatchRootRouter,
   adminScheduleRouter,
@@ -25,6 +26,7 @@ adminRouter.use("/live", adminLiveRouter);
 adminRouter.use("/learn", adminLearnRouter);
 adminRouter.use("/support", adminSupportRouter);
 adminRouter.use("/students", adminStudentsRouter);
+adminRouter.use("/leads", adminLeadsRouter);
 
 adminRouter.use("/auth", adminAuthRouter);
 adminRouter.use(adminDashboardRouter);

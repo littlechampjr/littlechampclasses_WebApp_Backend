@@ -6,50 +6,44 @@ import { requireAdminAuth, requirePermission } from "../../middleware/adminAuth.
 import { ProgramFaq } from "../../models/ProgramFaq.js";
 import { writeAdminAudit } from "../../services/auditService.js";
 import { asyncHandler } from "../../util/asyncHandler.js";
+import { handle } from "../../live/http.js";
+import { boolFlag, containsRx, paged, parsePage, skipOf } from "../../util/paging.js";
 
 export const adminFaqsRouter = Router();
 
 adminFaqsRouter.use(requireAdminAuth);
 
-const listQuery = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  search: z.string().max(200).optional(),
-});
-
 adminFaqsRouter.get(
   "/",
   requirePermission(ADMIN_PERMISSIONS.FAQS_READ),
-  asyncHandler(async (req, res) => {
-    const parsed = listQuery.safeParse(req.query);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.flatten().fieldErrors });
-      return;
-    }
-    const { page, limit, search } = parsed.data;
+  handle(async (req, res) => {
+    const p = parsePage(req.query, {
+      active: boolFlag,
+      courseId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+    });
     const filter: Record<string, unknown> = {};
-    if (search?.trim()) {
-      const rx = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-      filter.$or = [{ question: rx }, { answer: rx }];
-    }
-    const skip = (page - 1) * limit;
+    if (p.active !== undefined) filter.isActive = p.active;
+    if (p.courseId) filter.courseIds = p.courseId;
+    const rx = containsRx(p.q);
+    if (rx) filter.$or = [{ question: rx }, { answer: rx }];
     const [total, rows] = await Promise.all([
       ProgramFaq.countDocuments(filter),
-      ProgramFaq.find(filter).sort({ sortOrder: 1 }).skip(skip).limit(limit).lean(),
+      ProgramFaq.find(filter).sort({ sortOrder: 1, _id: 1 }).skip(skipOf(p)).limit(p.limit).lean(),
     ]);
-    res.json({
-      total,
-      page,
-      limit,
-      faqs: rows.map((f) => ({
-        id: f._id.toString(),
-        question: f.question,
-        answer: f.answer,
-        sortOrder: f.sortOrder ?? 0,
-        isActive: f.isActive !== false,
-        courseIds: (f.courseIds ?? []).map(String),
-      })),
-    });
+    res.json(
+      paged(
+        rows.map((f) => ({
+          id: f._id.toString(),
+          question: f.question,
+          answer: f.answer,
+          sortOrder: f.sortOrder ?? 0,
+          isActive: f.isActive !== false,
+          courseIds: (f.courseIds ?? []).map(String),
+        })),
+        total,
+        p,
+      ),
+    );
   }),
 );
 
