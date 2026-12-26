@@ -5,9 +5,12 @@ import { env } from "../env.js";
 import { currentUser, handle, perUserLimit } from "../live/http.js";
 import { HttpError } from "../live/service.js";
 import { requireAuth } from "../middleware/auth.js";
+import { LiveClass } from "../live/models.js";
+import { ClassSession } from "../models/ClassSession.js";
+import { Enrollment } from "../models/Enrollment.js";
 import { Test } from "../models/Test.js";
 import { TestAttempt } from "../models/TestAttempt.js";
-import { todayYmd } from "../util/scheduleTime.js";
+import { dayMonthLabelInTz, durationLabel, timeHmInTz, todayYmd, weekdayShortInTz } from "../util/scheduleTime.js";
 import { FUN_VIDEO_KINDS, FunVideo, LearningDay } from "./models.js";
 import { buildReportCard } from "./reportCard.js";
 import { learningStreak } from "./streak.js";
@@ -182,5 +185,57 @@ learnRouter.post(
       await FunVideo.updateOne({ _id: parsed.data.funVideoId }, { $inc: { views: 1 } });
     }
     res.json({ ok: true });
+  }),
+);
+
+const recordingsQuery = z.object({
+  batchId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+  subject: z.string().trim().max(80).optional(),
+  page: z.coerce.number().int().min(1).max(500).default(1),
+});
+
+/** Past classes that have a recording or class notes, newest first: the "watch again" library. */
+learnRouter.get(
+  "/recordings",
+  handle(async (req, res) => {
+    const q = recordingsQuery.safeParse(req.query);
+    if (!q.success) throw new HttpError(400, "Invalid request");
+    const batches = (await Enrollment.find({ user: me(req.userId!), status: "active" }).distinct("batch")).map(String);
+    if (q.data.batchId && !batches.includes(q.data.batchId)) throw new HttpError(404, "You are not in this batch");
+    const inBatches = (q.data.batchId ? [q.data.batchId] : batches).map((b) => new mongoose.Types.ObjectId(b));
+    const past = await ClassSession.find({ batch: { $in: inBatches }, startsAt: { $lte: new Date() } }).distinct("_id");
+    const withMedia = await LiveClass.find({
+      session: { $in: past },
+      $or: [{ recordingUrl: { $nin: ["", null] } }, { "attachments.0": { $exists: true } }],
+    })
+      .select("session recordingUrl attachments")
+      .lean();
+    const media = new Map(withMedia.map((l) => [String(l.session), l]));
+    const filter = { _id: { $in: withMedia.map((l) => l.session) } };
+    const subjects = (await ClassSession.find(filter).distinct("subject")).filter(Boolean).sort();
+    const rows = await ClassSession.find(q.data.subject ? { ...filter, subject: q.data.subject } : filter)
+      .sort({ startsAt: -1 })
+      .skip((q.data.page - 1) * PAGE)
+      .limit(PAGE + 1)
+      .lean();
+    const tz = env.scheduleTz;
+    res.json({
+      subjects,
+      hasMore: rows.length > PAGE,
+      classes: rows.slice(0, PAGE).map((c) => {
+        const m = media.get(String(c._id));
+        return {
+          id: String(c._id),
+          title: c.title,
+          subject: c.subject,
+          teacherName: c.teacherName ?? "",
+          startsAt: c.startsAt.toISOString(),
+          dayLabel: `${weekdayShortInTz(c.startsAt, tz)}, ${dayMonthLabelInTz(c.startsAt, tz)} · ${timeHmInTz(c.startsAt, tz)}`,
+          durationLabel: durationLabel(c.durationMinutes),
+          recordingUrl: m?.recordingUrl ?? "",
+          attachments: (m?.attachments ?? []).map((a) => ({ title: a.title ?? "", url: a.url ?? "" })),
+        };
+      }),
+    });
   }),
 );

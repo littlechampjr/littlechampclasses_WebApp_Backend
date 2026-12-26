@@ -234,3 +234,18 @@ test("support can open a student's report card from the admin panel", async () =
   assert.equal(typeof r.body.streak.current, "number");
   assert.equal((await call("GET", `/api/admin/learn/students/${asha.id}/report-card`, asha.token)).status, 401);
 });
+
+test("the recordings library lists past classes with a video or notes, for the child's batches only", async () => {
+  const live = await import("../src/live/models.js");
+  const { ClassSession } = await import("../src/models/ClassSession.js");
+  const maths = await ClassSession.findOne({ title: "Factors" }).lean();
+  await live.LiveClass.updateOne({ session: maths!._id }, { $set: { recordingUrl: "https://cdn.example.com/factors.mp4", attachments: [{ title: "Notes", url: "https://cdn.example.com/n.pdf" }] } });
+  const r = await call("GET", "/api/learn/recordings", asha.token);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.classes.map((c: Json) => c.title), ["Factors"]);
+  assert.equal(r.body.classes[0].recordingUrl, "https://cdn.example.com/factors.mp4");
+  assert.deepEqual(r.body.subjects, ["Maths"]);
+  assert.equal((await call("GET", "/api/learn/recordings?subject=Science", asha.token)).body.classes.length, 0);
+  assert.equal((await call("GET", `/api/learn/recordings?batchId=${otherBatchId}`, asha.token)).status, 404);
+  assert.equal((await call("GET", "/api/learn/recordings", outsider.token)).body.classes.length, 0);
+});
