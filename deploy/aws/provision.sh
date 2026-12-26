@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 REGION=${AWS_REGION:-ap-south-1}
 NAME=lcj-api
-TYPE=${INSTANCE_TYPE:-t3.medium}
+TYPE=${INSTANCE_TYPE:-c7i-flex.large}
 KEY_NAME=lcj-ec2
 KEY=$HOME/.ssh/$KEY_NAME.pem
 BUCKET=${S3_BUCKET:-lcj-uploads-$(aws sts get-caller-identity --query Account --output text)}
@@ -72,8 +72,11 @@ if [ "$IP" = "None" ]; then
 fi
 
 DASHED=${IP//./-}
-API_HOST=${API_HOST:-api-$DASHED.sslip.io}
-LIVE_HOST=${LIVE_HOST:-live-$DASHED.sslip.io}
+# The sslip.io names work at once (no DNS needed) and stay as aliases next to our own domain.
+API_ALIAS=api-$DASHED.sslip.io
+LIVE_ALIAS=live-$DASHED.sslip.io
+API_HOST=${API_HOST:-$API_ALIAS}
+LIVE_HOST=${LIVE_HOST:-$LIVE_ALIAS}
 LK_KEY=$(grep -s '^LIVEKIT_KEY=' server.env | cut -d= -f2 || true)
 LK_SECRET=$(grep -s '^LIVEKIT_SECRET=' server.env | cut -d= -f2 || true)
 cat > server.env <<ENV
@@ -81,6 +84,8 @@ HOST=$IP
 KEY=$KEY
 API_HOST=$API_HOST
 LIVE_HOST=$LIVE_HOST
+API_ALIAS=$API_ALIAS
+LIVE_ALIAS=$LIVE_ALIAS
 LIVEKIT_KEY=${LK_KEY:-lcj$(openssl rand -hex 6)}
 LIVEKIT_SECRET=${LK_SECRET:-$(openssl rand -hex 32)}
 S3_BUCKET=$BUCKET

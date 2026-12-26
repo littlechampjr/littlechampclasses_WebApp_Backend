@@ -4,7 +4,8 @@
 # Needs deploy/aws/server.env (written by provision.sh) and .env.production next to package.json.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-source deploy/aws/server.env   # HOST, KEY, API_HOST, LIVE_HOST, LIVEKIT_KEY, LIVEKIT_SECRET
+source deploy/aws/server.env   # HOST, KEY, API_HOST, LIVE_HOST, API_ALIAS, LIVE_ALIAS, LIVEKIT_KEY, LIVEKIT_SECRET
+# Until GoDaddy points live.<domain> here, phones must use the sslip.io name: LIVEKIT_PUBLIC_HOST=$LIVE_ALIAS deploy.sh
 SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new ubuntu@$HOST"
 
 test -f .env.production || { echo "Missing .env.production (copy .env.example and fill it)"; exit 1; }
@@ -22,12 +23,14 @@ echo "→ Writing server settings (not stored in git)"
 {
   grep -vE '^(PORT|LIVEKIT_URL|LIVEKIT_API_KEY|LIVEKIT_API_SECRET|VERCEL|NODE_ENV)=' .env.production
   echo "PORT=4000"
-  echo "LIVEKIT_URL=wss://$LIVE_HOST"
+  echo "LIVEKIT_URL=wss://${LIVEKIT_PUBLIC_HOST:-$LIVE_HOST}"
   echo "LIVEKIT_API_KEY=$LIVEKIT_KEY"
   echo "LIVEKIT_API_SECRET=$LIVEKIT_SECRET"
 } | $SSH "sudo tee /etc/lcj/api.env >/dev/null && sudo chown root:lcj /etc/lcj/api.env && sudo chmod 640 /etc/lcj/api.env"
 
-sed -e "s/__API_HOST__/$API_HOST/g" -e "s/__LIVE_HOST__/$LIVE_HOST/g" deploy/aws/Caddyfile | $SSH "sudo tee /etc/caddy/Caddyfile >/dev/null"
+API_SITES=$API_HOST; [ -n "${API_ALIAS:-}" ] && [ "$API_ALIAS" != "$API_HOST" ] && API_SITES="$API_HOST, $API_ALIAS"
+LIVE_SITES=$LIVE_HOST; [ -n "${LIVE_ALIAS:-}" ] && [ "$LIVE_ALIAS" != "$LIVE_HOST" ] && LIVE_SITES="$LIVE_HOST, $LIVE_ALIAS"
+sed -e "s/__API_HOST__/$API_SITES/g" -e "s/__LIVE_HOST__/$LIVE_SITES/g" deploy/aws/Caddyfile | $SSH "sudo tee /etc/caddy/Caddyfile >/dev/null"
 sed -e "s/__LIVEKIT_KEY__/$LIVEKIT_KEY/g" -e "s/__LIVEKIT_SECRET__/$LIVEKIT_SECRET/g" deploy/aws/livekit.yaml |
   $SSH "sudo tee /etc/lcj/livekit.yaml >/dev/null && sudo chown root:lcj /etc/lcj/livekit.yaml && sudo chmod 640 /etc/lcj/livekit.yaml"
 
