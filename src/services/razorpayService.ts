@@ -58,8 +58,10 @@ export async function createRazorpayOrder(params: {
 
   const rz = getRazorpay();
   if (!rz) {
+    // Parents read this message; the missing RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET goes to the server log.
+    console.error("[razorpay] RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are not set; cannot create an order.");
     throw new RazorpayServiceError(
-      "Payments are not configured. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.",
+      "Online payment is not available right now. Please try again in a little while or call us to book.",
       503,
     );
   }

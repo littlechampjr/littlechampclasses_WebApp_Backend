@@ -199,7 +199,14 @@ coursesRouter.get(
   }
 
   const list = await Course.find({ ...catalogCourseWhere }).sort({ track: 1, title: 1 }).lean();
-  res.json({ courses: list.map((c) => mapCourse(c as CourseLean, [])) });
+  // Bookable batches ride along (one query), so the app and site can hide a demo with nothing open.
+  const batchMap = await loadBatchesGrouped(list.map((c) => c._id as Types.ObjectId), { bookableOnly: true });
+  res.json({
+    courses: list.map((c) => {
+      const cl = c as CourseLean;
+      return mapCourse(cl, mapBatchesForCourse(programTitleFromCourse(cl), batchMap.get(c._id.toString()) ?? []));
+    }),
+  });
   }),
 );
 
