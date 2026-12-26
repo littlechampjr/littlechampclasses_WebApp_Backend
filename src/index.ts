@@ -105,6 +105,16 @@ const globalLimiter = rateLimit({
   limit: 400,
   standardHeaders: "draft-7",
   legacyHeaders: false,
+  // Admin screens load several small requests per page (lists + tab counts); they get their own budget below.
+  skip: (req) => req.path.startsWith("/api/admin"),
+});
+
+/** Signed-in staff share one office IP, and each admin page makes 3–5 requests. */
+const adminLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 3000,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
 });
 
 const bookingLimiter = rateLimit({
@@ -136,6 +146,7 @@ const feedbackLimiter = rateLimit({
 });
 
 app.use(globalLimiter);
+app.use("/api/admin", adminLimiter);
 
 app.use("/api/auth", authRouter);
 app.use("/api/users", usersRouter);
